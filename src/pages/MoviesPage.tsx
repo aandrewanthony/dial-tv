@@ -115,12 +115,13 @@ function Library({ kind, initial }: { kind: Tab; initial?: string }) {
   const films = useFilmography((st) => st.byPerson[`${railKind === 'actor' ? 'actor' : 'director'}:${railValue}`]);
   const filmList = Array.isArray(films) ? films : undefined;
 
-  const metaMatches = (m: VodMeta | undefined, year: number | undefined, group: string, title: string, kind: 'm' | 's') => {
+  const metaMatches = (m: VodMeta | undefined, year: number | undefined, group: string, title: string, kind: 'm' | 's', tt?: string) => {
+    const imdbId = tt ?? m?.imdb;
     switch (railKind) {
       case 'genre': return genresOf(m, title, year, kind).includes(railValue);
       case 'decade': return decadeOf(year ?? m?.year) === railValue;
-      case 'person': return tab === 'movies' ? !!m?.directors?.includes(railValue) || inFilmography(filmList, title, year) : m?.network === railValue;
-      case 'actor': return !!m?.cast?.includes(railValue) || inFilmography(filmList, title, year);
+      case 'person': return tab === 'movies' ? !!m?.directors?.includes(railValue) || inFilmography(filmList, title, year, imdbId) : m?.network === railValue;
+      case 'actor': return !!m?.cast?.includes(railValue) || inFilmography(filmList, title, kind === 's' ? undefined : year, imdbId);
       case 'group': return group === railValue;
       case 'lang': return m?.lang === railValue;
       default: return true;
@@ -152,7 +153,7 @@ function Library({ kind, initial }: { kind: Tab; initial?: string }) {
       for (const e of idx.movies) { const n = criterionSpine(crit, e.title, e.year, e.imdb); if (n != null) sp.set(e, n); }
       out = [...sp.keys()];
       if (sort === 'popular' || sort === 'recent') return out.sort((a, b) => sp.get(a)! - sp.get(b)!);
-    } else out = railKind === 'all' ? idx.movies : idx.movies.filter((e) => metaMatches(getMeta(e.key), e.year, e.group, e.title, 'm'));
+    } else out = railKind === 'all' ? idx.movies : idx.movies.filter((e) => metaMatches(getMeta(e.key), e.year, e.group, e.title, 'm', e.imdb));
     const score = (e: MovieEntry) => getMeta(e.key)?.score ?? -1;
     if (sort === 'popular') out = [...out].sort((a, b) => relevance(getMeta(b.key), b.title, b.year, 'm', b.imdb) - relevance(getMeta(a.key), a.title, a.year, 'm', a.imdb) || a.order - b.order);
     else if (sort === 'az') out = [...out].sort((a, b) => collator.compare(a.title, b.title));
@@ -284,8 +285,8 @@ function Library({ kind, initial }: { kind: Tab; initial?: string }) {
   // On a person's page, their titles of the other kind too (an actor's shows on the Movies tab, and so on).
   const otherTitles = useMemo(() => {
     if (!personPage) return [] as ReactNode[];
-    if (tab === 'movies') return lib.shows.filter((sh) => showMeta(sh)?.cast?.includes(railValue) || inFilmography(filmList, sh.name)).slice(0, 24).map((sh) => <div key={sh.key}>{showCard(sh)}</div>);
-    return idx.movies.filter((e) => getMeta(e.key)?.cast?.includes(railValue) || getMeta(e.key)?.directors?.includes(railValue) || inFilmography(filmList, e.title, e.year)).sort((a, b) => (b.year ?? 0) - (a.year ?? 0)).slice(0, 24).map((e) => <div key={e.key}>{movieCard(e)}</div>);
+    if (tab === 'movies') return lib.shows.filter((sh) => showMeta(sh)?.cast?.includes(railValue) || inFilmography(filmList, sh.name, undefined, showMeta(sh)?.imdb)).slice(0, 60).map((sh) => <div key={sh.key}>{showCard(sh)}</div>);
+    return idx.movies.filter((e) => getMeta(e.key)?.cast?.includes(railValue) || getMeta(e.key)?.directors?.includes(railValue) || inFilmography(filmList, e.title, e.year, e.imdb ?? getMeta(e.key)?.imdb)).sort((a, b) => (b.year ?? 0) - (a.year ?? 0)).slice(0, 60).map((e) => <div key={e.key}>{movieCard(e)}</div>);
   }, [personPage, tab, railValue, filmList, lib, idx, metaVersion]); // eslint-disable-line react-hooks/exhaustive-deps
   const filmsLoading = (railKind === 'actor' || (railKind === 'person' && tab === 'movies')) && films === 'loading';
 
