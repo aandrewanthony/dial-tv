@@ -10,7 +10,7 @@ import { LockedScreen, fmtTime, useLockedOut, useNow } from '../components/ui';
 import { AddPlaylist } from '../components/AddPlaylist';
 import { ScoreBug } from '../components/GameCard';
 import { matchBroadcasts } from '../lib/channelMatch';
-import { findPersonal, nowNext, usePersonalChannels } from '../components/tv/personal';
+import { findPersonal, nowNext, TvMark, usePersonalChannels } from '../components/tv/personal';
 import { PersonalPlayer } from '../components/tv/PersonalPlayer';
 import { GuideOverlay } from '../components/tv/GuideOverlay';
 import { InfoBanner } from '../components/tv/InfoBanner';
@@ -428,7 +428,7 @@ export default function WatchPage({ mode = 'tv' }: { mode?: 'tv' | 'sports' }) {
             </div>
           </div>
           <small>CH {current.number} · {current.group}</small>
-          <h2>{org1?.displayName ?? current.name}</h2>
+          <div className="nowTitle"><TvMark channel={current} size={48} /><h2>{org1?.displayName ?? current.name}</h2></div>
           {np ? (
             <div className="np">
               <b>{np.title}</b>{np.subtitle && <span>{np.subtitle}</span>}

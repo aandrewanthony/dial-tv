@@ -62,8 +62,9 @@ test('guide loads by itself online, shows status + listings, and a restart uses 
   await addPlaylist(page);
   // The playlist advertises a guide: it downloads on its own, no button.
   await page.goto('/#/guide');
-  await expect(page.locator('[data-guide-status]')).toContainText(/Guide loaded .* · 2 of 3 channels matched · 3 days/, { timeout: 15_000 });
-  await expect(page.getByRole('button', { name: /Load guide|Refresh guide/ })).toHaveCount(0);
+  await expect(page.locator('[data-guide-status]')).toContainText(/Updated .* · 2 of 3 channels/, { timeout: 15_000 });
+  // The guide refreshes itself, and a Refresh guide button is always there too.
+  await expect(page.getByRole('button', { name: 'Refresh guide' })).toHaveCount(1);
   expect(epgRequests).toBe(1);
   await expect(page.locator('.guideCta')).toHaveCount(0);
   await expect(page.locator('.gRow', { hasText: 'Dial Sports' }).locator('.gProg').first()).toContainText('Game Night');
@@ -78,7 +79,7 @@ test('guide loads by itself online, shows status + listings, and a restart uses 
 
   // Restart: listings come back from this device, nothing is downloaded.
   await page.reload();
-  await expect(page.locator('[data-guide-status]')).toContainText('Guide loaded', { timeout: 10_000 });
+  await expect(page.locator('[data-guide-status]')).toContainText('Updated', { timeout: 10_000 });
   await expect(page.locator('.gRow', { hasText: 'Dial Sports' }).locator('.gProg').first()).toContainText('Game Night');
   await page.waitForTimeout(500);
   expect(epgRequests).toBe(1);
@@ -92,7 +93,7 @@ test('guide loads by itself online, shows status + listings, and a restart uses 
 test('mapping panel maps an unmatched channel to a guide channel', async ({ page }) => {
   await addPlaylist(page);
   await page.goto('/#/guide');
-  await expect(page.locator('[data-guide-status]')).toContainText('Guide loaded', { timeout: 15_000 });
+  await expect(page.locator('[data-guide-status]')).toContainText('Updated', { timeout: 15_000 });
   await page.goto('/#/settings/mapping');
   const panel = page.getByRole('region', { name: 'Guide mapping' });
   await expect(panel).toContainText('2 of 3 channels have listings');
@@ -114,7 +115,7 @@ test('imported XMLTV file (.xml.gz) is parsed by the worker', async ({ page }) =
   await page.getByRole('button', { name: /Remove guide/ }).click();
   await page.locator('input[type=file][accept=".xml,.xmltv,.gz"]').setInputFiles({ name: 'guide.xml.gz', mimeType: 'application/gzip', buffer: gzipSync(guideXml('File ')) });
   const panel = page.getByRole('region', { name: 'Guide data' });
-  await expect(panel.locator('[data-guide-status]')).toContainText('2 of 3 channels matched', { timeout: 15_000 });
+  await expect(panel.locator('[data-guide-status]')).toContainText('2 of 3 channels', { timeout: 15_000 });
   await expect(panel).toContainText('guide.xml.gz');
   expect(epgRequests).toBe(0);
   await page.goto('/#/guide');

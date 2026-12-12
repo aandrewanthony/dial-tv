@@ -47,7 +47,8 @@ const QUALITY_RE = /\b(?:hd|hdtv|fhd|uhd|sd|hq|lq|4k|8k|hevc|h\.?26[45]|x26[45]|
 export function epgNameKey(s: string): string {
   // Guide names like "ESPN HDTV (Dish).us" (open-epg): drop the trailing country code.
   // "US BTN2 (F)": a bare country code in front.
-  let t = s.replace(/\.[a-z]{2}$/i, '').replace(/^(US|USA|UK|CA)\s+(?=\S)/, '');
+  // "USA Network" is a channel, not a country prefix. "A&E" → "a and e" (not "aande").
+  let t = s.replace(/\.[a-z]{2}$/i, '').replace(/^(US|USA|UK|CA)\s+(?!network\b|today\b)(?=\S)/i, '').replace(/\s*&\s*/g, ' and ');
   for (let i = 0; i < 2; i++) {
     const r = t.replace(PREFIX_RE, '');
     if (r === t || !r.trim()) break;
@@ -70,13 +71,25 @@ const GUIDE_ALIASES: Record<string, string> = {
   'golf channel': 'golf', 'the golf channel': 'golf', 'tennis channel': 'tennis channel', 'national geographic': 'nat geo',
   'msg national': 'msg', 'msg2': 'msg 2', 'msg plus': 'msg plus', 'masn mid atlantic sports network': 'masn',
   'masn2 mid atlantic sports network 2': 'masn 2', 'awe a wealth of entertainment': 'awe', 'pbs stream': 'pbs',
-  'vsin vegas sports and information network': 'vsin',
+  'vsin vegas sports and information network': 'vsin', 'oxygen true crime': 'oxygen', 'sny sportsnet new york': 'sny',
   'nickelodeon': 'nick', 'tu deportes network u s': 'tudn', 'uptv': 'up tv', 'vice': 'viceland', 'univision deportes network': 'tudn', 'univision deportes': 'tudn', 'court tv mystery': 'court tv',
 };
 
 /** A name without generic trailing words: "comet tv" → "comet", "food network" → "food", "fx movie channel" stays. */
 /** Playlist spellings → guide keys ("ESPN U" → "espnu"). */
-const PLAYLIST_ALIASES: Record<string, string> = { 'espn u': 'espnu', 'masn2': 'masn 2', 'msgsn': 'msg 2', 'nesnplus': 'nesn plus', 'me tv': 'metv', 'espn 2': 'espn2', 'fs 1': 'fs1', 'fs 2': 'fs2' };
+const PLAYLIST_ALIASES: Record<string, string> = {
+  'espn u': 'espnu', 'masn2': 'masn 2', 'msgsn': 'msg 2', 'nesnplus': 'nesn plus', 'me tv': 'metv', 'espn 2': 'espn2', 'fs 1': 'fs1', 'fs 2': 'fs2',
+  'fox sports 1': 'fs1', 'fox sports 2': 'fs2', 'discovery id': 'investigation discovery', 'id': 'investigation discovery',
+  'hallmark movies and mysteries': 'hallmark mystery', 'hallmark movies mysteries': 'hallmark mystery', 'history channel': 'history',
+  'national geographic wild': 'nat geo wild', 'nickelodeon': 'nick',
+};
+
+/** Regional feeds listed twice in US guides ("… (Pacific)", "… West"): East-coast times win a name. */
+const WEST_RE = /\b(pacific|west|mountain)\b/i;
+/** Guide ids of local stations: "WNBC-DT.us_locals1", "KXAS.us", "WCBS-DT_.us_locals1". */
+const CALL_ID_RE = /^([KW][A-Z]{2,3})(?:-(?:DT|TV|HD|LD|CD|LP)\d?)?_?\.[a-z_0-9]+$/i;
+/** A call sign in a playlist name: "NBC 4 New York (WNBC)", "ABC (WABC-TV)". */
+const CALL_NAME_RE = /\(([KW][A-Z]{2,3})(?:-(?:DT|TV|HD|LD|CD))?\)/;
 
 function stripGeneric(k: string): string {
   const s = k.replace(/\s+(tv|television|network|channel)$/, '').replace(/^the\s+/, '');
@@ -98,25 +111,58 @@ export class EpgMatcher {
   private byIdLower = new Map<string, string>();
   private byName = new Map<string, string>();
   private byNorm = new Map<string, string>();
+  /** Normalized names without spaces ("motor trend" = "motortrend", "tru tv" = "trutv"). */
+  private byCompact = new Map<string, string>();
+  /** US/Canada call sign → guide channel. */
+  private byCall = new Map<string, string>();
   private tokenIdx: Map<string, string[]> | null = null;
   private normOf = new Map<string, string>();
   readonly names = new Map<string, string>();
 
   constructor(readonly epg: XmltvChannel[]) {
+    /** Names claimed by a West/Pacific feed: an East feed listed later takes them over. */
+    const westKeys = new Set<string>();
+    const setNorm = (k: string, id: string, west: boolean) => {
+      if (!k) return;
+      if (!this.byNorm.has(k)) {
+        this.byNorm.set(k, id);
+        if (west) westKeys.add(k);
+      } else if (!west && westKeys.has(k)) {
+        this.byNorm.set(k, id);
+        westKeys.delete(k);
+      }
+    };
     for (const c of epg) {
       if (!this.byId.has(c.id)) this.byId.set(c.id, c.id);
       const lo = c.id.toLowerCase();
       if (!this.byIdLower.has(lo)) this.byIdLower.set(lo, c.id);
       this.names.set(c.id, c.names[0] ?? c.id);
       for (const n of c.names) {
+        const west = WEST_RE.test(n);
         const l = n.trim().toLowerCase();
         if (l && !this.byName.has(l)) this.byName.set(l, c.id);
         const k = epgNameKey(n);
-        if (k && !this.byNorm.has(k)) this.byNorm.set(k, c.id);
+        setNorm(k, c.id, west);
         // Guides that spell networks out ("Turner Network Television", "Fox Sports 1") also answer to the short name.
-        for (const alt of [GUIDE_ALIASES[k], stripGeneric(k)]) if (alt && !this.byNorm.has(alt)) this.byNorm.set(alt, c.id);
+        for (const alt of [GUIDE_ALIASES[k], stripGeneric(k)]) if (alt) setNorm(alt, c.id, west);
+        // "MTV - Music Television HD", "Tr3s: MTV…": the short name before the dash also counts.
+        const head = /^(.{2,24}?)\s+[-–:]\s+\S/.exec(n)?.[1];
+        if (head) {
+          const hk = normalizeName(head).replace(QUALITY_RE, ' ').replace(/\s+/g, ' ').trim();
+          if (hk.length >= 2) setNorm(hk, c.id, west);
+        }
         if (k && !this.normOf.has(c.id)) this.normOf.set(c.id, k);
       }
+      // Local stations listed by call sign ("WNBC-DT.us_locals1"): the main digital feed wins.
+      const call = CALL_ID_RE.exec(c.id);
+      if (call) {
+        const cs = call[1].toUpperCase();
+        if (!this.byCall.has(cs) || /^[KW][A-Z]{2,3}-DT\./i.test(c.id)) this.byCall.set(cs, c.id);
+      }
+    }
+    for (const [k, id] of this.byNorm) {
+      const ck = k.replace(/ /g, '');
+      if (ck.length >= 3 && !this.byCompact.has(ck)) this.byCompact.set(ck, id);
     }
   }
 
@@ -136,6 +182,17 @@ export class EpgMatcher {
     const norm = epgNameKey(c.name);
     const k = norm ? this.byNorm.get(norm) ?? this.byNorm.get(PLAYLIST_ALIASES[norm] ?? '') ?? this.byNorm.get(stripGeneric(norm)) : undefined;
     if (k) return { key: k, how: 'similar' };
+    if (norm) {
+      const ck = norm.replace(/ /g, '');
+      const kc = ck.length >= 3 ? this.byCompact.get(ck) ?? this.byCompact.get((PLAYLIST_ALIASES[norm] ?? '').replace(/ /g, '')) : undefined;
+      if (kc) return { key: kc, how: 'similar' };
+    }
+    // "NBC 4 New York (WNBC)": the station's call sign.
+    if (this.byCall.size) {
+      const cs = CALL_NAME_RE.exec(c.name)?.[1];
+      const kcs = cs && this.byCall.get(cs.toUpperCase());
+      if (kcs) return { key: kcs, how: 'similar' };
+    }
     return undefined;
   }
 

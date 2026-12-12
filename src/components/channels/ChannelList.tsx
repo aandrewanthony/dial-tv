@@ -4,10 +4,13 @@ import { useVirtualizer } from '@tanstack/react-virtual';
 import { Lock, MoreVertical, Star } from 'lucide-react';
 import type { Channel, Program } from '../../types';
 import { TvMark, nowNext } from '../tv/personal';
+import { leftLabel } from '../tv/InfoBanner';
+import { fmtTime } from '../ui';
 import { ChannelMenu } from './ChannelMenu';
 import { isFavorite, isOrg, toggleFavorite } from './useOrganized';
 
-const ROW_H = 58;
+/** Cable-guide rows: number, logo, name, the show on now (progress + time left) and what's next. */
+const ROW_H = 76;
 
 type Ctx = Parameters<typeof nowNext>[2];
 
@@ -23,8 +26,8 @@ interface Props {
 }
 
 /**
- * Compact virtualized channel list (number, logo, clean name, now playing + progress, quality,
- * favorite star, menu). Rows are direct children of `.channels` between two spacers, so only
+ * Virtualized channel list that reads like a cable guide: big channel number, logo, name, the show on
+ * now with a progress bar and time left, "Next: 8:00 PM Show", quality, favorite star, menu. Rows are direct children of `.channels` between two spacers, so only
  * the visible rows are in the DOM even for 30k-channel playlists.
  */
 export function ChannelList({ rows, currentId, onTune, now, ctx, favorites, locked, empty = 'No channels match.' }: Props) {
@@ -56,12 +59,14 @@ export function ChannelList({ rows, currentId, onTune, now, ctx, favorites, lock
       <div className="lineupPad" style={{ height: padTop }} aria-hidden />
       {items.map((it) => {
         const c = rows[it.index];
+        const nn = nowNext(c.id, now, ctx);
         return (
           <Row
             key={c.id}
             c={c}
             selected={c.id === currentId}
-            np={nowNext(c.id, now, ctx).now}
+            np={nn.now}
+            next={nn.next}
             now={now}
             fav={isFavorite(favorites, c)}
             locked={lockedIds.has(c.id)}
@@ -77,8 +82,8 @@ export function ChannelList({ rows, currentId, onTune, now, ctx, favorites, lock
   );
 }
 
-const Row = memo(function Row({ c, selected, np, now, fav, locked, onTune, onMenu }: {
-  c: Channel; selected: boolean; np?: Program; now: number; fav: boolean; locked: boolean;
+const Row = memo(function Row({ c, selected, np, next, now, fav, locked, onTune, onMenu }: {
+  c: Channel; selected: boolean; np?: Program; next?: Program; now: number; fav: boolean; locked: boolean;
   onTune: (id: string) => void; onMenu: (x: number, y: number) => void;
 }) {
   const org = isOrg(c) ? c : undefined;
@@ -95,18 +100,27 @@ const Row = memo(function Row({ c, selected, np, now, fav, locked, onTune, onMen
       aria-current={selected ? 'true' : undefined}
     >
       <span className="lnNum">{c.number}</span>
-      <TvMark channel={c} size={34} />
+      <TvMark channel={c} size={46} />
       <span className="lnMain">
         <span className="lnName">
           <b>{org?.displayName ?? c.name}</b>
           {org?.country && <span className="ccBadge">{org.country}</span>}
         </span>
         {np ? (
-          <span className="lnNow">
-            <span className="np1">{np.title}</span>
+          <>
+            <span className="lnNow">
+              <span className="np1">{np.title}</span>
+              <small className="lnLeft">{leftLabel(np, now)}</small>
+            </span>
             <i className="lnBar"><i style={{ width: `${progress}%` }} /></i>
-          </span>
-        ) : <small className="lnGroup">{c.group}</small>}
+            <small className="lnNext">{next ? <><span>Next:</span> {fmtTime(next.start)} {next.title}</> : <>Ends {fmtTime(np.end)}</>}</small>
+          </>
+        ) : (
+          <>
+            <span className="lnNow"><span className="np1 dim">No guide info</span></span>
+            <small className="lnGroup">{(org as { rawGroup?: string } | undefined)?.rawGroup ?? c.group}</small>
+          </>
+        )}
       </span>
       {org && (org.qualityLabel || org.variants.length > 1) && (
         <span className="qBadge" title={org.variants.length > 1 ? `${org.variants.length} sources: ${org.variants.map((v) => v.label).join(', ')}` : undefined}>

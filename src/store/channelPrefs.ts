@@ -52,7 +52,7 @@ export const DEFAULT_CHANNEL_PREFS: ChannelPrefs = {
   sportsTab: 'all',
   railFolds: {},
   guideSport: '',
-  guideSort: 'live',
+  guideSort: 'lineup',
   hideDead: false,
   keepDead: [],
 };
