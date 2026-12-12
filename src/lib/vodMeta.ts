@@ -624,14 +624,16 @@ function start() {
     tmdbKey = (await getSecret(TMDB_SECRET).catch(() => null))?.trim() || null;
     refreshStatus();
     // Cinemeta: the main source for movies and shows (about 3 requests / s).
-    void loop('Cinemeta', 350, async () => {
-      const [k] = pick('m', 'c', 1);
-      const t = k && movieByKey.get(k);
-      if (t) { await lookupCinemeta(t); return true; }
-      const [ks] = pick('s', 'c', 1);
-      const ts = ks && showByKey.get(ks);
-      if (!ts) return false;
-      await lookupCinemetaShow(ts);
+    // Six at a time (~15 / s): every movie gets its director, cast and poster within minutes.
+    void loop('Cinemeta', 250, async () => {
+      const ks = pick('m', 'c', 6);
+      if (ks.length) {
+        await Promise.all(ks.map((k) => { const t = movieByKey.get(k); return t ? lookupCinemeta(t).catch((e) => { if (e instanceof HttpError && (e.status === 429 || e.status === 503)) throw e; save(k, 'c', null); }) : undefined; }));
+        return true;
+      }
+      const ss = pick('s', 'c', 6);
+      if (!ss.length) return false;
+      await Promise.all(ss.map((k) => { const t = showByKey.get(k); return t ? lookupCinemetaShow(t).catch((e) => { if (e instanceof HttpError && (e.status === 429 || e.status === 503)) throw e; save(k, 'c', null); }) : undefined; }));
       return true;
     });
     // TVmaze allows 20 calls / 10 s; we use under 2 / s.

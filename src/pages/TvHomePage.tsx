@@ -94,7 +94,7 @@ export default function TvHomePage() {
         </button>
       )}
 
-      {onNow.length > 0 && (
+      {false && onNow.length > 0 && (
         <section className="homeRow">
           <div className="homeRowHead"><h3>On now</h3><button className="link" onClick={() => navigate('guide')}>Guide</button></div>
           <div className="rowScroll">
