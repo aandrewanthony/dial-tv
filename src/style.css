@@ -1365,3 +1365,21 @@ button.link.tvMetaLink:hover { color: var(--accent); text-decoration-color: var(
   .vodRail { position: static; max-height: none; }
   .tvHeroBg { display: none; }
 }
+
+/* ---------- Movies & Series home (Plex-style): featured banner + rows ---------- */
+.libHome { display: flex; flex-direction: column; gap: 22px; }
+.libHero { position: relative; min-height: 320px; border-radius: 14px; overflow: hidden; display: flex; align-items: flex-end; background: var(--panel2); }
+.libHero::before { content: ''; position: absolute; inset: 0; background-image: var(--hero); background-size: cover; background-position: center 25%; }
+.libHero::after { content: ''; position: absolute; inset: 0; background: linear-gradient(90deg, #050608f2 0%, #050608cc 38%, #05060855 70%, #05060800 100%), linear-gradient(0deg, #050608cc 0%, #05060800 45%); }
+.libHeroText { position: relative; z-index: 1; padding: 28px 30px; max-width: 620px; color: #fff; display: flex; flex-direction: column; gap: 8px; }
+.libHeroText small { font: 700 10.5px var(--mono); letter-spacing: .16em; color: var(--accent); }
+.libHeroText h2 { font-size: 34px; line-height: 1.1; margin: 0; color: #fff; }
+.libHeroMeta { margin: 0; font-size: 13px; color: #d9dce2; }
+.libHeroPlot { margin: 0; font-size: 14px; line-height: 1.5; color: #e7e9ee; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.libHeroText .row { margin-top: 6px; }
+.libHeroText .row button:not(.primary) { background: #ffffff26; border-color: #ffffff40; color: #fff; }
+.tvRowTitle { display: flex; align-items: baseline; gap: 12px; }
+.tvRowTitle .link { margin-left: auto; font-size: 11.5px; }
+.libRow { scroll-snap-type: x proximity; }
+.libRow > div { flex: none; width: 150px; scroll-snap-align: start; }
+.libRow > div .tvCard { width: 100%; }
