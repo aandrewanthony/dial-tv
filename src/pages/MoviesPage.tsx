@@ -15,6 +15,7 @@ import { GroupRail, type RailItem } from '../components/channels/GroupRail';
 import { MetaSettings, enrichLine } from '../components/tv/MetaSettings';
 import { Modal } from '../components/ui';
 import { allImdbIds, getMeta, loadMeta, prioritize, setTargets, useVodMeta, type VodMeta } from '../lib/vodMeta';
+import { criterionSpine, loadCriterion, useCriterion } from '../lib/criterion';
 import { ensureImdb, isPopular, loadPopular, popOf, relevance, useImdb } from '../lib/imdb';
 import { inFilmography, loadFilmography, useFilmography } from '../lib/filmography';
 import { normGenres } from '../lib/vodMeta';
@@ -135,6 +136,8 @@ function Library({ kind, initial }: { kind: Tab; initial?: string }) {
     return `${s.name} ${m?.network ?? ''} ${m?.cast?.join(' ') ?? ''}`.toLowerCase();
   };
 
+  const crit = useCriterion((st) => st.data);
+  useEffect(() => { if (railKind === 'criterion') loadCriterion(); }, [railKind]);
   const movies = useMemo(() => {
     if (tab !== 'movies') return [];
     let out: MovieEntry[];
@@ -144,7 +147,12 @@ function Library({ kind, initial }: { kind: Tab; initial?: string }) {
       return idx.movies.filter((e) => at(e) > 0).sort((a, b) => at(b) - at(a));
     } else if (railKind === 'recent') return [...idx.movies].sort((a, b) => a.order - b.order).slice(0, RECENT);
     else if (railKind === 'mylist') out = idx.movies.filter((e) => e.versions.some((v) => favSet.has(v.id)));
-    else out = railKind === 'all' ? idx.movies : idx.movies.filter((e) => metaMatches(getMeta(e.key), e.year, e.group, e.title, 'm'));
+    else if (railKind === 'criterion') {
+      const sp = new Map<MovieEntry, number>();
+      for (const e of idx.movies) { const n = criterionSpine(crit, e.title, e.year, e.imdb); if (n != null) sp.set(e, n); }
+      out = [...sp.keys()];
+      if (sort === 'popular' || sort === 'recent') return out.sort((a, b) => sp.get(a)! - sp.get(b)!);
+    } else out = railKind === 'all' ? idx.movies : idx.movies.filter((e) => metaMatches(getMeta(e.key), e.year, e.group, e.title, 'm'));
     const score = (e: MovieEntry) => getMeta(e.key)?.score ?? -1;
     if (sort === 'popular') out = [...out].sort((a, b) => relevance(getMeta(b.key), b.title, b.year, 'm', b.imdb) - relevance(getMeta(a.key), a.title, a.year, 'm', a.imdb) || a.order - b.order);
     else if (sort === 'az') out = [...out].sort((a, b) => collator.compare(a.title, b.title));
@@ -152,7 +160,7 @@ function Library({ kind, initial }: { kind: Tab; initial?: string }) {
     else if (sort === 'rating') out = [...out].sort((a, b) => score(b) - score(a) || a.order - b.order);
     else out = [...out].sort((a, b) => a.order - b.order);
     return out;
-  }, [tab, idx, query, railKind, railValue, sort, progress, favSet, metaVersion, imdbVersion, films]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [tab, idx, query, railKind, railValue, sort, progress, favSet, metaVersion, imdbVersion, films, crit]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const showLastAt = useCallback((s: Show) => Math.max(0, ...s.episodes.map((e) => progress[e.id]?.at ?? 0)), [progress]);
   const shows = useMemo(() => {
@@ -264,7 +272,7 @@ function Library({ kind, initial }: { kind: Tab; initial?: string }) {
     }
   };
 
-  const LISTS: Record<string, string> = { all: tab === 'movies' ? 'All movies' : 'All shows', continue: 'Continue watching', recent: 'Recently added', mylist: 'My List' };
+  const LISTS: Record<string, string> = { all: tab === 'movies' ? 'All movies' : 'All shows', continue: 'Continue watching', recent: 'Recently added', mylist: 'My List', ...(tab === 'movies' ? { criterion: 'The Criterion Collection' } : {}) };
   const heading = query ? `“${q.trim()}”`
     : railKind === 'person' ? (tab === 'movies' ? `Directed by ${railValue}` : `On ${railValue}`)
     : railKind === 'actor' ? `With ${railValue}`
