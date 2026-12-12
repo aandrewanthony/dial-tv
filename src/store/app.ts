@@ -598,7 +598,9 @@ export async function hydrate() {
   // The guide comes from its own cache and is downloaded only on request (store/guide.ts).
   const s = useApp.getState();
   const loadedSources = new Set(s.channels.map((c) => c.sourceId));
-  const missing = s.playlists.filter((p) => p.enabled && (!cachedChannels || (!loadedSources.has(p.id) && !p.lastLoaded)));
+  // Also retry a playlist with no channels in the cache (e.g. its last load failed) — otherwise one
+  // failed read would leave it empty on every start until a manual refresh.
+  const missing = s.playlists.filter((p) => p.enabled && (!cachedChannels || !loadedSources.has(p.id)));
   await Promise.all([
     missing.length ? s.loadSources({ only: missing.map((p) => p.id) }) : undefined,
     import('./guide').then((g) => g.initGuide()).catch(() => undefined),
