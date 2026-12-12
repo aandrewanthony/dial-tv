@@ -72,7 +72,7 @@ export function VodPlayerView({ id }: { id: string }) {
     return (
       <div className="empty">
         <b>{loading || !channels.length ? 'Loading your library…' : 'This title is not in your playlists anymore.'}</b>
-        <button className="ghost" onClick={() => navigate('movies')}><ArrowLeft /> Back to Movies & Series</button>
+        <button className="ghost" onClick={() => (history.length > 1 ? history.back() : navigate('movies'))}><ArrowLeft /> Back</button>
       </div>
     );
   }
@@ -81,7 +81,7 @@ export function VodPlayerView({ id }: { id: string }) {
   return (
     <div className="tvVodView">
       <div className="tvVodBar">
-        <button className="ghost" onClick={() => navigate('movies')}><ArrowLeft /> Library</button>
+        <button className="ghost" onClick={() => (history.length > 1 ? history.back() : navigate('movies'))}><ArrowLeft /> Back</button>
         <div className="tvVodTitle"><b>{title}</b><small>{item.year ? `${item.year} · ` : ''}{item.group}</small></div>
         {next && <button onClick={() => replaceRoute('movies', next.id)}><SkipForward /> Next: {epLabel(next)}</button>}
       </div>

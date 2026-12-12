@@ -2,7 +2,7 @@ import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle, CircleDot, CalendarDays, CalendarClock, Clapperboard, Gamepad2, Grid2x2, Home, ListVideo, Lock, Radio, Search, Settings, Shield, Ticket, Trophy, Tv, X, Flame, Bell, Zap, LayoutGrid, MonitorPlay,
 } from 'lucide-react';
-import { navigate, sectionOf, useRoute, type Route, type Section } from './router';
+import { navigate, sectionOf, SPORTS_ROUTES, useRoute, type Route, type Section } from './router';
 import { lockedSet, orderedChannels, sha256, showScore, useApp } from '../store/app';
 import { useEngine } from '../hooks/useEngine';
 import { dvrBridge, initDvr, useDvr } from '../lib/dvr';
@@ -35,49 +35,30 @@ const SettingsPage = lazy(() => import('../pages/SettingsPage'));
 const RecordingsPage = lazy(() => import('../pages/RecordingsPage'));
 const TvHomePage = lazy(() => import('../pages/TvHomePage'));
 
-const NAV: Record<Section, [Route, typeof Tv, string][]> = {
-  tv: [
-    ['tv', LayoutGrid, 'Home'],
-    ['watch', Tv, 'Live TV'],
-    ['guide', CalendarDays, 'Guide'],
-    ['movies', Clapperboard, 'Movies & Series'],
-    ['recordings', CircleDot, 'Recordings'],
-    ['channels', ListVideo, 'My Channels'],
-    ['multiview', Grid2x2, 'Multiview'],
-  ],
-  sports: [
-    ['sportswatch', MonitorPlay, 'Watch Sports'],
-    ['home', Home, 'Game Day'],
-    ['sportsmulti', Grid2x2, 'Multiview'],
-    ['sports', Trophy, 'Scores'],
-    ['teams', Shield, 'My Teams'],
-    ['fantasy', Gamepad2, 'Fantasy'],
-    ['bets', Ticket, 'Bets'],
-  ],
-};
-const SHARED_NAV: [Route, typeof Tv, string][] = [
+// Top bar: the everyday places, like a TV app. Everything else lives in the More menu.
+const TABS: [Route, string][] = [
+  ['tv', 'Home'],
+  ['watch', 'Live TV'],
+  ['guide', 'Guide'],
+  ['movies', 'Movies'],
+  ['shows', 'Shows'],
+];
+const SPORTS_TABS: [Route, string][] = [
+  ['sportswatch', 'Watch'],
+  ['home', 'Game Day'],
+  ['sports', 'Scores'],
+  ['sportsmulti', 'Multiview'],
+  ['teams', 'My Teams'],
+  ['fantasy', 'Fantasy'],
+  ['bets', 'Bets'],
+];
+const MORE: [Route, typeof Tv, string][] = [
+  ['recordings', CircleDot, 'Recordings'],
+  ['channels', ListVideo, 'My Channels'],
+  ['multiview', Grid2x2, 'Multiview'],
   ['schedule', CalendarClock, 'Smart Schedule'],
   ['settings', Settings, 'Settings'],
 ];
-
-const TITLES: Record<Route, [string, string]> = {
-  tv: ['DIAL TV', 'Home'],
-  home: ['DIAL TV SPORTS', 'Game Day'],
-  sportswatch: ['DIAL TV SPORTS', 'Watch Sports'],
-  sportsmulti: ['DIAL TV SPORTS', 'Multiview'],
-  watch: ['LIVE', 'Live TV'],
-  guide: ['LISTINGS', 'Program Guide'],
-  sports: ['DIAL TV SPORTS', 'Scores'],
-  fantasy: ['DIAL TV SPORTS', 'Fantasy Live'],
-  bets: ['DIAL TV SPORTS', 'Bets & Odds'],
-  movies: ['ON DEMAND', 'Movies & Series'],
-  recordings: ['DVR', 'Recordings'],
-  channels: ['CABLE MODE', 'My Channels'],
-  teams: ['DIAL TV SPORTS', 'My Teams'],
-  multiview: ['2×2', 'Multiview'],
-  schedule: ['PLANNER', 'Smart Schedule'],
-  settings: ['SYSTEM', 'Settings'],
-};
 
 /** Remote commands open Live TV when they arrive on another page. */
 const openWatch = () => navigate('watch');
@@ -115,38 +96,38 @@ export default function App() {
     root.style.setProperty('--accent', resolved === 'light' && isPale(accent) ? '#15181e' : accent);
   }, [accent, resolved]);
 
-  const [eyebrow, title] = TITLES[route];
   // Remember which section you were in when on a shared page (Schedule / Settings).
   const [section, setSection] = useState<Section>(() => sectionOf(route) ?? 'tv');
   useEffect(() => { const s = sectionOf(route); if (s) setSection(s); }, [route]);
 
   return (
     <div className={`app ${density} ${theater && (route === 'watch' || route === 'sportswatch') ? 'theater' : ''}`}>
-      <aside className="nav">
-        <div className="brand"><Radio />DIAL<span>TV</span>{section === 'sports' && <em className="brandSports">SPORTS</em>}</div>
-        <div className="sectionSwitch" role="tablist" aria-label="Section">
-          <button role="tab" aria-selected={section === 'tv'} className={section === 'tv' ? 'on' : ''} onClick={() => navigate('tv')}><Tv /> TV</button>
-          <button role="tab" aria-selected={section === 'sports'} className={section === 'sports' ? 'on' : ''} onClick={() => navigate('sportswatch')}><Trophy /> Sports</button>
-        </div>
-        {[...NAV[section].filter(([id]) => id !== 'recordings' || dvrBridge()), ...SHARED_NAV].map(([id, Icon, label], i) => (
-          <button key={id} className={`${route === id ? 'active' : ''} ${i === NAV[section].length ? 'navGap' : ''}`} onClick={() => navigate(id)}>
-            <Icon />{label}
-            {id === 'sports' && liveCount > 0 && <em className="badge">{liveCount}</em>}
-            {id === 'recordings' && recCount > 0 && <em className="badge" title="Recording now">● {recCount}</em>}
+      <header className="topbar">
+        <button className="brand" onClick={() => navigate('tv')} aria-label="Dial TV home"><Radio />DIAL<span>TV</span></button>
+        <nav className="tabs" aria-label="Main">
+          {TABS.map(([id, label]) => (
+            <button key={id} className={route === id ? 'on' : ''} aria-current={route === id ? 'page' : undefined} onClick={() => navigate(id)}>{label}</button>
+          ))}
+          <button className={`sportsTab ${section === 'sports' ? 'on' : ''}`} aria-current={section === 'sports' ? 'page' : undefined} onClick={() => navigate('sportswatch')}>
+            Sports{liveCount > 0 && <em className="liveDot" title={`${liveCount} live`}>{liveCount}</em>}
           </button>
-        ))}
-        <div className="navBottom">
-          <kbd>Ctrl K</kbd> search · <kbd>?</kbd> keys
-          <br /><span>WEB • WIN • MAC</span>
+        </nav>
+        <div className="topRight">
+          {recCount > 0 && <button className="icon recNow" onClick={() => navigate('recordings')} title="Recording now"><CircleDot /> {recCount}</button>}
+          <button className="icon" onClick={() => useApp.setState({ searchOpen: true })} aria-label="Search" title="Search (Ctrl K)"><Search /></button>
+          <MoreMenu route={route} />
         </div>
-      </aside>
+      </header>
+      {section === 'sports' && SPORTS_ROUTES.includes(route) && (
+        <nav className="subtabs" aria-label="Sports">
+          {SPORTS_TABS.map(([id, label]) => (
+            <button key={id} className={route === id ? 'on' : ''} onClick={() => navigate(id)}>
+              {label}{id === 'sports' && liveCount > 0 && <em className="badge">{liveCount}</em>}
+            </button>
+          ))}
+        </nav>
+      )}
       <main>
-        <header className="top">
-          <div><small>{eyebrow}</small><h1>{title}</h1></div>
-          <button className="searchBtn" onClick={() => useApp.setState({ searchOpen: true })}>
-            <Search /><span>Search channels, shows, teams…</span><kbd>Ctrl K</kbd>
-          </button>
-        </header>
         {storageError && <div className="banner warn storageBanner" role="alert"><AlertTriangle /> {storageError}</div>}
         {!hydrated ? <div className="loadingPage">Loading…</div> : (
           <Suspense fallback={<div className="loadingPage">Loading…</div>}>
@@ -158,7 +139,8 @@ export default function App() {
             {route === 'sports' && <SportsPage />}
             {route === 'fantasy' && <FantasyPage />}
             {route === 'bets' && <BetsPage />}
-            {route === 'movies' && <MoviesPage />}
+            {route === 'movies' && <MoviesPage key="movies" kind="movies" />}
+            {route === 'shows' && <MoviesPage key="shows" kind="series" />}
             {route === 'recordings' && <RecordingsPage />}
             {route === 'channels' && <ChannelsPage />}
             {route === 'teams' && <TeamsPage />}
@@ -326,4 +308,31 @@ function isPale(hex: string) {
   if (!m) return false;
   const n = parseInt(m[1], 16);
   return ((n >> 16) & 255) * 0.299 + ((n >> 8) & 255) * 0.587 + (n & 255) * 0.114 > 200;
+}
+
+/** The More menu: Recordings, My Channels, Multiview, Smart Schedule, Settings. */
+function MoreMenu({ route }: { route: Route }) {
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: Event) => { if (!(e.target as HTMLElement).closest?.('.moreMenu')) setOpen(false); };
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false); };
+    window.addEventListener('pointerdown', close);
+    window.addEventListener('keydown', esc);
+    return () => { window.removeEventListener('pointerdown', close); window.removeEventListener('keydown', esc); };
+  }, [open]);
+  const items = MORE.filter(([id]) => id !== 'recordings' || dvrBridge());
+  const inMore = items.some(([id]) => id === route);
+  return (
+    <div className="moreMenu">
+      <button className={`icon ${inMore ? 'on' : ''}`} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((o) => !o)} aria-label="More" title="More"><LayoutGrid /></button>
+      {open && (
+        <div className="morePanel" role="menu">
+          {items.map(([id, Icon, label]) => (
+            <button key={id} role="menuitem" className={route === id ? 'on' : ''} onClick={() => { setOpen(false); navigate(id); }}><Icon />{label}</button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
 }

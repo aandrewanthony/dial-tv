@@ -1,6 +1,6 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
-  Bookmark, CalendarRange, Clapperboard, Clock3, Drama, FolderOpen, History, LayoutGrid, Megaphone, Search, Settings2, Sparkles, Tv, User, X, House, Play, Info, Languages,
+  Bookmark, CalendarRange, Clapperboard, Clock3, Drama, FolderOpen, History, LayoutGrid, Megaphone, Search, Settings2, Sparkles, Tv, User, X, House, Play, Info, Languages, ArrowLeft,
 } from 'lucide-react';
 import { useApp } from '../store/app';
 import { useTv, type VodProgress } from '../store/tv';
@@ -32,15 +32,15 @@ const RECENT = 500;
  * Movies & Series: the playlist's VOD library (#/movies), and the player view (#/movies/<id>).
  * `#/movies/browse:<rail key>` opens the library on a rail entry (e.g. browse:actor:Tom Hanks).
  */
-export default function MoviesPage() {
+export default function MoviesPage({ kind = 'movies' }: { kind?: Tab }) {
   const { param } = useRoute();
   if (param && !param.startsWith('browse:')) return <VodPlayerView id={param} />;
-  return <Library initial={param?.slice('browse:'.length)} />;
+  return <Library kind={kind} initial={param?.slice('browse:'.length)} />;
 }
 
 const inProgress = (p?: VodProgress) => !!p && !p.watched && p.pos >= 30;
 
-function Library({ initial }: { initial?: string }) {
+function Library({ kind, initial }: { kind: Tab; initial?: string }) {
   const channels = useApp((s) => s.channels);
   const loading = useApp((s) => s.loadingSources);
   const progress = useTv((s) => s.progress);
@@ -50,8 +50,8 @@ function Library({ initial }: { initial?: string }) {
   const status = useVodMeta((s) => s.status);
   const lib = useMemo(() => buildLibrary(channels), [channels]);
   const idx = useMemo(() => buildIndex(lib), [lib]);
-  const [tab, setTab] = useState<Tab>(() => (initial?.startsWith('series:') ? 'series' : lib.movies.length || !lib.shows.length ? 'movies' : 'series'));
-  const [rail, setRail] = useState(() => initial?.replace(/^(movies|series):/, '') || 'home');
+  const tab = kind;
+  const [rail, setRail] = useState(() => (initial?.startsWith('open:') ? 'home' : initial?.replace(/^(movies|series):/, '') || 'home'));
   const [q, setQ] = useState('');
   const query = useDeferredValue(q.trim().toLowerCase());
   // Most popular first (IMDb votes), so the mainstream titles lead and everything else follows.
@@ -65,8 +65,14 @@ function Library({ initial }: { initial?: string }) {
   }, [metaVersion]);
   const [openMovie, setOpenMovie] = useState<MovieEntry | null>(null);
   const [openShow, setOpenShow] = useState<Show | null>(null);
-  const [collapsed, setCollapsed] = useState(false);
-  const [folds, setFolds] = useState<Set<string>>(() => new Set(['sec:groups', 'sec:langs']));
+  const [browseOpen, setBrowseOpen] = useState(false);
+  // Opened from Home ("browse:open:<key>"): show that title's details.
+  useEffect(() => {
+    if (!initial?.startsWith('open:')) return;
+    const key = initial.slice(5);
+    if (kind === 'movies') { const e = idx.movies.find((x) => x.key === key); if (e) setOpenMovie(e); }
+    else { const sh = lib.shows.find((x) => x.key === key); if (sh) setOpenShow(sh); }
+  }, [initial, kind, idx, lib]); // eslint-disable-line react-hooks/exhaustive-deps
   const [settingsOpen, setSettingsOpen] = useState(false);
 
   // Look titles up in the background (once per library): the popular ones (on IMDb's list) first,
@@ -170,57 +176,17 @@ function Library({ initial }: { initial?: string }) {
     : lib.shows.filter((s) => s.episodes.some((e) => inProgress(progress[e.id]) || progress[e.id]?.watched)).length), [tab, idx, lib, progress]);
   const myListCount = tab === 'movies' ? idx.movies.filter((e) => e.versions.some((v) => favSet.has(v.id))).length : lib.shows.filter((s) => favSet.has(s.key)).length;
 
-  const railItems = useMemo(() => {
-    const total = tab === 'movies' ? idx.movies.length : lib.shows.length;
-    const items: RailItem[] = [
-      { key: 'home', label: 'Home', count: 0, icon: <House /> },
-      { key: 'all', label: tab === 'movies' ? 'All movies' : 'All series', count: total, icon: <LayoutGrid /> },
-      { key: 'continue', label: 'Continue watching', count: continueCount, icon: <History />, dim: !continueCount && rail !== 'continue' },
-      { key: 'recent', label: 'Recently added', count: Math.min(RECENT, total), icon: <Sparkles /> },
-      { key: 'mylist', label: 'My List', count: myListCount, icon: <Bookmark /> },
-    ];
-    const section = (sec: string, title: string, list: Facet, prefix: string, icon: ReactNode, building: boolean) => {
-      const open = !folds.has(sec);
-      // A name picked from a details panel that isn't in the top list still shows (selected) here.
-      const picked = rail.startsWith(prefix + ':') && !list.some(([k]) => `${prefix}:${k}` === rail) ? rail.slice(prefix.length + 1) : null;
-      const rows: Facet = picked ? [[picked, -1], ...list] : list;
-      if (!rows.length) {
-        items.push({ key: `${sec}:empty`, label: building ? 'Building…' : 'None yet', count: 0, dim: true, section: title, sectionKey: sec, sectionOpen: open, headerOnly: !open });
-        return;
-      }
-      if (!open) { items.push({ key: `${sec}:h`, label: '', count: 0, section: title, sectionKey: sec, sectionOpen: false, headerOnly: true }); return; }
-      rows.forEach(([k, c], i) => items.push({
-        key: `${prefix}:${k}`, label: k, count: c < 0 ? 0 : c, icon,
-        ...(i === 0 ? { section: title, sectionKey: sec, sectionOpen: true } : {}),
-      }));
-    };
-    const st = tab === 'movies' ? status.movies : status.shows;
-    const building = st.checked < st.total;
-    section('sec:genres', 'GENRES', fx.genres, 'genre', <Drama />, building);
-    section('sec:decades', 'DECADES', fx.decades, 'decade', <CalendarRange />, false);
-    section('sec:people', tab === 'movies' ? 'DIRECTORS' : 'NETWORKS', fx.people, 'person', tab === 'movies' ? <Megaphone /> : <Tv />, building);
-    section('sec:actors', 'ACTORS', fx.actors, 'actor', <User />, building);
-    section('sec:langs', 'LANGUAGES', fx.languages, 'lang', <Languages />, building);
-    // Provider categories: only useful when a category holds more than one title.
-    section('sec:groups', 'PLAYLIST CATEGORIES', fx.groups.filter(([, c]) => c > 1).slice(0, 80), 'group', <FolderOpen />, false);
-    return items;
-  }, [tab, idx, lib, fx, folds, rail, continueCount, myListCount, status]);
-
   const pickRail = (key: string) => {
     if (key.endsWith(':empty') || key.endsWith(':h')) return;
     setRail(key);
     setQ('');
     window.scrollTo({ top: 0 });
   };
-  const toggleFold = (sec: string) => setFolds((f) => { const n = new Set(f); if (n.has(sec)) n.delete(sec); else n.add(sec); return n; });
   const onFilter = (f: DetailFilter) => {
     setOpenMovie(null);
     setOpenShow(null);
-    const sec = f.kind === 'genre' ? 'sec:genres' : f.kind === 'person' ? 'sec:people' : 'sec:actors';
-    setFolds((x) => { const n = new Set(x); n.delete(sec); return n; });
     pickRail(`${f.kind}:${f.value}`);
   };
-  const switchTab = (t: Tab) => { setTab(t); setRail('home'); setQ(''); };
 
   const onVisibleMovies = useCallback((items: MovieEntry[]) => prioritize(items.map((e) => e.key)), []);
   const onVisibleShows = useCallback((items: Show[]) => prioritize(items.map((s) => idx.showKeyOf(s))), [idx]);
@@ -242,7 +208,7 @@ function Library({ initial }: { initial?: string }) {
       <button className="tvCard" onClick={() => setOpenMovie(e)} title={e.title}>
         <Poster src={e.logo ?? m?.poster} title={e.title} sub={e.year ? String(e.year) : undefined} progress={pv?.dur ? pv.pos / pv.dur : undefined} watched={pv?.watched} fav={e.versions.some((v) => favorites.includes(v.id))} />
         <b>{e.title}</b>
-        <small>{[e.year, m?.genres?.[0], m?.directors?.[0]].filter(Boolean).join(' · ') || e.group}</small>
+        <small>{e.year ?? m?.year ?? ''}</small>
       </button>
     );
   };
@@ -252,88 +218,108 @@ function Library({ initial }: { initial?: string }) {
       <button className="tvCard" onClick={() => setOpenShow(s)} title={s.name}>
         <Poster src={s.logo ?? m?.poster} title={s.name} kind="series" sub={`${s.seasons.length} season${s.seasons.length === 1 ? '' : 's'}`} fav={favorites.includes(s.key)} />
         <b>{s.name}</b>
-        <small>{[m?.network, m?.genres?.[0], `${s.seasons.length} season${s.seasons.length === 1 ? '' : 's'}`].filter(Boolean).join(' · ')}</small>
+        <small>{[m?.network, `${s.seasons.length} season${s.seasons.length === 1 ? '' : 's'}`].filter(Boolean).join(' · ')}</small>
       </button>
     );
   };
 
-  const curLabel = query ? `Search “${q.trim()}”` : railItems.find((i) => i.key === rail)?.label ?? (railValue || 'All');
+  const LISTS: Record<string, string> = { all: tab === 'movies' ? 'All movies' : 'All shows', continue: 'Continue watching', recent: 'Recently added', mylist: 'My List' };
+  const heading = query ? `“${q.trim()}”`
+    : railKind === 'person' ? (tab === 'movies' ? `Directed by ${railValue}` : `On ${railValue}`)
+    : railKind === 'actor' ? `With ${railValue}`
+    : LISTS[rail] ?? railValue;
   const count = tab === 'movies' ? movies.length : shows.length;
-  const line = enrichLine(status, tab === 'movies' ? 'movie' : 'series');
   const sortable = !['continue', 'recent', 'home'].includes(railKind) || !!query;
+  const atHome = !query && rail === 'home';
+  const filmsLoading = (railKind === 'actor' || (railKind === 'person' && tab === 'movies')) && films === 'loading';
 
   return (
-    <div className="tvLibrary">
-      <div className={`vodLayout ${collapsed ? 'railCollapsed' : ''}`}>
-        <div className="vodRail">
-          <div className="chips vodTabs" role="tablist" aria-label="Library">
-            <button role="tab" aria-selected={tab === 'movies'} className={tab === 'movies' ? 'on' : ''} onClick={() => switchTab('movies')}><Clapperboard /> Movies</button>
-            <button role="tab" aria-selected={tab === 'series'} className={tab === 'series' ? 'on' : ''} onClick={() => switchTab('series')}><Tv /> Series</button>
+    <div className="tvLibrary libClean">
+      <div className="libBar">
+        {atHome ? <h2>{tab === 'movies' ? 'Movies' : 'Shows'}</h2> : (
+          <div className="libCrumb">
+            <button className="ghost" onClick={() => { setQ(''); pickRail('home'); }}><ArrowLeft /> {tab === 'movies' ? 'Movies' : 'Shows'}</button>
+            <h2>{heading}</h2>
+            <small>{filmsLoading ? 'Finding their titles…' : `${count.toLocaleString()} ${tab === 'movies' ? 'movie' : 'show'}${count === 1 ? '' : 's'}`}</small>
           </div>
-          <GroupRail
-            items={railItems}
-            value={query ? '' : rail}
-            onChange={pickRail}
-            onToggle={toggleFold}
-            collapsed={collapsed}
-            onCollapse={setCollapsed}
-            onChoose={() => setSettingsOpen(true)}
-            heading={tab === 'movies' ? 'MOVIES' : 'SERIES'}
-            chooseLabel="Movie & series details"
-            chooseIcon={<Settings2 />}
-            allLabel={tab === 'movies' ? 'All movies' : 'All series'}
-          />
-        </div>
-        <div className="vodMain">
-          <div className="vodLibBar">
-            <div className="lineupTitle">
-              <b>{railKind === 'person' && !query ? (tab === 'movies' ? `Directed by ${railValue}` : `On ${railValue}`) : railKind === 'actor' && !query ? `With ${railValue}` : curLabel}</b>
-              <small>{count.toLocaleString()} {tab === 'movies' ? `movie${count === 1 ? '' : 's'}` : `show${count === 1 ? '' : 's'}`}{line ? ` · ${line}` : ''}</small>
-            </div>
-            <label className="lineupSearch">
-              <Search />
-              <input className="field small" placeholder={tab === 'movies' ? 'Title, director or actor' : 'Show, network or actor'} value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search library" />
-              {q && <button className="icon" onClick={() => setQ('')} aria-label="Clear search"><X /></button>}
-            </label>
-            <select className="field small" value={sort} onChange={(e) => setSort(e.target.value as Sort)} aria-label="Sort" disabled={!sortable} title={sortable ? 'Sort' : 'This list has its own order'}>
+        )}
+        <div className="libTools">
+          <label className="libSearch">
+            <Search />
+            <input placeholder={tab === 'movies' ? 'Search movies, directors, actors' : 'Search shows, networks, actors'} value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search library" />
+            {q && <button className="icon" onClick={() => setQ('')} aria-label="Clear search"><X /></button>}
+          </label>
+          {!atHome && sortable && (
+            <select className="field small" value={sort} onChange={(e) => setSort(e.target.value as Sort)} aria-label="Sort">
               <option value="popular">Most popular</option>
               <option value="recent">Recently added</option>
-              <option value="az">Title A–Z</option>
-              <option value="year">Year</option>
+              <option value="az">A–Z</option>
+              <option value="year">Newest</option>
               <option value="rating">Rating</option>
             </select>
-          </div>
-
-          {!query && rail === 'home' && (
-            <LibraryHome
-              tab={tab}
-              lib={lib}
-              progress={progress}
-              movies={idx.movies}
-              shows={lib.shows}
-              genres={fx.genres}
-              people={fx.people}
-              showMeta={showMeta}
-              movieCard={movieCard}
-              showCard={showCard}
-              onMore={pickRail}
-              onOpenMovie={setOpenMovie}
-              onOpenShow={setOpenShow}
-            />
           )}
-
-          {(query || rail !== 'home') && tab === 'movies' && (movies.length
-            ? <VirtualGrid label="Movies" items={movies} getKey={(e) => e.key} render={movieCard} onVisible={onVisibleMovies} />
-            : <EmptyList rail={railKind} building={status.movies.checked < status.movies.total} />)}
-          {(query || rail !== 'home') && tab === 'series' && (shows.length
-            ? <VirtualGrid label="Series" items={shows} getKey={(s) => s.key} render={showCard} onVisible={onVisibleShows} />
-            : <EmptyList rail={railKind} building={status.shows.checked < status.shows.total} />)}
-          {sort === 'rating' && sortable && tab === 'movies' && status.source === 'free' && (
-            <p className="small muted vodNote"><Clock3 /> Movie ratings come from TMDB — add a free key in <button className="link" onClick={() => setSettingsOpen(true)}>details settings</button>. Unrated titles are listed last.</p>
-          )}
+          <button className="ghost" onClick={() => setBrowseOpen(true)}><LayoutGrid /> Browse</button>
         </div>
       </div>
 
+      {atHome && (
+        <LibraryHome
+          tab={tab}
+          lib={lib}
+          progress={progress}
+          movies={idx.movies}
+          shows={lib.shows}
+          genres={fx.genres}
+          people={fx.people}
+          showMeta={showMeta}
+          movieCard={movieCard}
+          showCard={showCard}
+          onMore={pickRail}
+          onOpenMovie={setOpenMovie}
+          onOpenShow={setOpenShow}
+        />
+      )}
+
+      {!atHome && tab === 'movies' && (movies.length
+        ? <VirtualGrid label="Movies" items={movies} getKey={(e) => e.key} render={movieCard} onVisible={onVisibleMovies} />
+        : filmsLoading ? <p className="muted">Finding their titles…</p> : <EmptyList rail={railKind} building={status.movies.checked < status.movies.total} />)}
+      {!atHome && tab === 'series' && (shows.length
+        ? <VirtualGrid label="Shows" items={shows} getKey={(s) => s.key} render={showCard} onVisible={onVisibleShows} />
+        : filmsLoading ? <p className="muted">Finding their titles…</p> : <EmptyList rail={railKind} building={status.shows.checked < status.shows.total} />)}
+
+      {browseOpen && (
+        <Modal title={tab === 'movies' ? 'Browse movies' : 'Browse shows'} onClose={() => setBrowseOpen(false)} wide>
+          <div className="browsePanel">
+            <section>
+              <h4>Your lists</h4>
+              <div className="browseChips">
+                {Object.entries(LISTS).map(([k, label]) => (
+                  <button key={k} className={rail === k ? 'on' : ''} onClick={() => { setBrowseOpen(false); pickRail(k); }}>
+                    {label}{k === 'continue' && continueCount ? <small>{continueCount}</small> : k === 'mylist' && myListCount ? <small>{myListCount}</small> : null}
+                  </button>
+                ))}
+              </div>
+            </section>
+            {([
+              ['Genres', fx.genres.slice(0, 24), 'genre'],
+              ['Decades', fx.decades.filter(([d]) => +d.slice(0, 4) >= 1930), 'decade'],
+              ...(tab === 'series' ? [['Networks', fx.people.slice(0, 18), 'person'] as const] : []),
+              ['Languages', fx.languages.slice(0, 12), 'lang'],
+            ] as const).map(([title, list, prefix]) => !!list.length && (
+              <section key={title}>
+                <h4>{title}</h4>
+                <div className="browseChips">
+                  {list.map(([k]) => (
+                    <button key={k} className={rail === `${prefix}:${k}` ? 'on' : ''} onClick={() => { setBrowseOpen(false); pickRail(`${prefix}:${k}`); }}>{k}</button>
+                  ))}
+                </div>
+              </section>
+            ))}
+            <p className="small muted">Tip: open a title and click an actor or director to see everything they're in.
+              {' '}<button className="link" onClick={() => { setBrowseOpen(false); setSettingsOpen(true); }}>Details settings</button></p>
+          </div>
+        </Modal>
+      )}
       {openMovie && <MovieDetails entry={openMovie} onClose={() => setOpenMovie(null)} onFilter={onFilter} />}
       {openShow && <ShowDetails show={openShow} metaKey={idx.showKeyOf(openShow)} onClose={() => setOpenShow(null)} onFilter={onFilter} />}
       {settingsOpen && <Modal title="Movie & series details" onClose={() => setSettingsOpen(false)} wide><MetaSettings /></Modal>}
@@ -482,7 +468,7 @@ function LibraryHome({ tab, lib, progress, movies, shows, genres, people, showMe
       {featured && (
         <section className="libHero" style={art ? { ['--hero' as string]: `url("${art.replace(/"/g, '%22')}")` } : undefined}>
           <div className="libHeroText">
-            <small>{tab === 'movies' ? 'NEW IN MOVIES' : 'NEW IN SERIES'}</small>
+            <small>{tab === 'movies' ? 'Featured movie' : 'Featured show'}</small>
             <h2>{title}</h2>
             <p className="libHeroMeta">{[year, fm?.rated, fm?.runtime ? `${fm.runtime} min` : undefined, fm?.genres?.slice(0, 2).join(' · '), featured.kind === 'show' ? fm?.network : fm?.directors?.[0]].filter(Boolean).join('  ·  ')}</p>
             {fm?.plot && <p className="libHeroPlot">{fm.plot}</p>}
@@ -502,7 +488,6 @@ function LibraryHome({ tab, lib, progress, movies, shows, genres, people, showMe
           <div className="tvRow libRow">{r.items}</div>
         </section>
       ))}
-      {rows.length <= 1 && <p className="muted small">Genre rows appear as movie and show details are looked up.</p>}
     </div>
   );
 }

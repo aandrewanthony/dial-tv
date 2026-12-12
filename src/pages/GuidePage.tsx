@@ -192,31 +192,20 @@ export default function GuidePage() {
 
   return (
     <div className="guidePage">
-      <div className="guidePageHead">
+      {/* One quiet toolbar, like a cable guide: day, jump to now, category, favorites, filter. */}
+      <div className="guideTools">
+        <select className="field" aria-label="Day" value={day} onChange={(e) => setDay(+e.target.value)}>
+          {days.map((d) => <option key={d} value={d}>{fmtDay(d)}</option>)}
+        </select>
+        <button className="pill" onClick={goNow}><Clock /> Now</button>
+        <select className="field" aria-label="Channel group" value={group} onChange={(e) => setGroup(e.target.value)}>
+          <option value="">All channels</option>
+          {categories.map((g) => <option key={g.name} value={g.name}>{g.name}</option>)}
+        </select>
+        <button className={`pill ${favOnly ? 'on' : ''}`} onClick={() => setFavOnly(!favOnly)} aria-pressed={favOnly}><Heart /> Favorites</button>
+        <label className="libSearch guideFind"><Search /><input placeholder="Find a channel" aria-label="Filter channels" value={q} onChange={(e) => setQ(e.target.value)} />{q && <button className="icon" aria-label="Clear filter" onClick={() => setQ('')}><X /></button>}</label>
+        <span className="spacer" />
         <GuideRefresh />
-      </div>
-      <div className="guideBar">
-        <div className="chips">
-          {days.map((d) => <button key={d} className={d === day ? 'on' : ''} onClick={() => setDay(d)}>{fmtDay(d)}</button>)}
-        </div>
-        <div className="chips">
-          <button onClick={goNow}><Clock /> Now</button>
-          {([30, 60, 120] as const).map((z) => (
-            <button key={z} className={zoom === z ? 'on' : ''} onClick={() => update((st) => ({ settings: { ...st.settings, guideZoom: z } }))}>{z === 120 ? '2 hr' : `${z} min`}</button>
-          ))}
-          <button className={favOnly ? 'on' : ''} onClick={() => setFavOnly(!favOnly)} aria-pressed={favOnly}><Heart /> Favorites</button>
-        </div>
-      </div>
-      <div className="guideFilters">
-        <label className="guideSearch"><Search /><input placeholder="Filter channels" aria-label="Filter channels" value={q} onChange={(e) => setQ(e.target.value)} />{q && <button className="icon" aria-label="Clear filter" onClick={() => setQ('')}><X /></button>}</label>
-        <select className="field guideGroup" aria-label="Channel group" value={group} onChange={(e) => setGroup(e.target.value)}>
-          <option value="">All categories</option>
-          {categories.map((g) => <option key={g.name} value={g.name}>{g.name} ({g.ids.length})</option>)}
-        </select>
-        <select className="field guideSort" aria-label="Sort channels" value={sort} onChange={(e) => setChannelPrefs({ guideSort: e.target.value as typeof sort })}>
-          <option value="lineup">Channel order</option>
-          <option value="name">A–Z</option>
-        </select>
       </div>
 
       {guide.ready && !guide.loaded && !guide.loading && live.length > 0 && !hasSource && (
