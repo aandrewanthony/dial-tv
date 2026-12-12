@@ -1,34 +1,101 @@
 import { useMemo, useState } from 'react';
-import { BookmarkPlus, BookmarkCheck, Check, Eye, EyeOff, Heart, Play, RotateCcw } from 'lucide-react';
+import { BookmarkPlus, BookmarkCheck, Check, Eye, EyeOff, Heart, Play, RotateCcw, Star } from 'lucide-react';
 import type { Channel } from '../../types';
 import { Modal } from '../ui';
 import { markWatched, toggleIn, useTv, type VodProgress } from '../../store/tv';
-import { episodeName, epLabel, titleOf, type Show } from './library';
+import { getMeta, useVodMeta, type VodMeta } from '../../lib/vodMeta';
+import { episodeName, epLabel, type Show } from './library';
+import { preferredVersion, versionLabel, type MovieEntry } from './vodIndex';
 import { Poster, fmtDur } from './Poster';
 import { playVod } from './VodPlayer';
 
 const pct = (p?: VodProgress) => (p && p.dur ? p.pos / p.dur : 0);
 
-export function MovieDetails({ item, onClose }: { item: Channel; onClose: () => void }) {
-  const p = useTv((s) => s.progress[item.id]);
-  const fav = useTv((s) => s.favorites.includes(item.id));
-  const wl = useTv((s) => s.watchlist.includes(item.id));
-  const canResume = p && !p.watched && p.pos >= 30;
+/** A rail filter picked from the details panel (genre, director / network, actor). */
+export type DetailFilter = { kind: 'genre' | 'person' | 'actor'; value: string };
+
+const runtime = (min?: number) => (min ? (min >= 60 ? `${Math.floor(min / 60)} h ${min % 60 ? `${min % 60} min` : ''}`.trim() : `${min} min`) : undefined);
+
+/** Year · runtime · rating · score line, genres, people and plot from the looked-up details. */
+function MetaBlock({ meta, kind, onFilter, extra }: { meta?: VodMeta; kind: 'movie' | 'series'; onFilter?: (f: DetailFilter) => void; extra?: (string | undefined)[] }) {
+  useVodMeta((s) => s.version); // re-render as details arrive
+  const link = (f: DetailFilter) => (onFilter ? (
+    <button key={f.value} className="link tvMetaLink" onClick={() => onFilter(f)}>{f.value}</button>
+  ) : <span key={f.value}>{f.value}</span>);
+  const line = [...(extra ?? []), runtime(meta?.runtime), meta?.rated].filter(Boolean);
+  const people = kind === 'movie' ? meta?.directors : meta?.network ? [meta.network] : [];
   return (
-    <Modal title={titleOf(item)} onClose={onClose} wide>
+    <>
+      <p className="tvDetailsMeta">
+        {line.join(' · ')}
+        {meta?.score ? <span className="tvScore"><Star /> {meta.score.toFixed(1)}</span> : null}
+      </p>
+      {!!meta?.genres?.length && <div className="tvGenres">{meta.genres.map((g) => (onFilter ? <button key={g} className="tvGenre" onClick={() => onFilter({ kind: 'genre', value: g })}>{g}</button> : <span key={g} className="tvGenre">{g}</span>))}</div>}
+      {meta?.plot && <p className="tvPlot">{meta.plot}</p>}
+      {!!people?.length && (
+        <p className="tvCredits"><span>{kind === 'movie' ? (people.length > 1 ? 'Directors' : 'Director') : 'Network'}</span>
+          {people.map((p, i) => <span key={p}>{i > 0 && ', '}{link({ kind: 'person', value: p })}</span>)}
+        </p>
+      )}
+      {!!meta?.cast?.length && (
+        <p className="tvCredits"><span>Cast</span>
+          {meta.cast.slice(0, 12).map((p, i) => <span key={p}>{i > 0 && ', '}{link({ kind: 'actor', value: p })}</span>)}
+        </p>
+      )}
+      {!meta && <p className="small muted">Looking up details…</p>}
+      {meta && !meta.ok && <p className="small muted">No details found for this title.</p>}
+    </>
+  );
+}
+
+function Hero({ meta, poster, title, kind, sub }: { meta?: VodMeta; poster?: string; title: string; kind: 'movie' | 'series'; sub?: string }) {
+  const bg = meta?.backdrop ?? poster;
+  return (
+    <div className="tvHero">
+      {bg && <div className="tvHeroBg" style={{ backgroundImage: `url("${bg.replace(/["\\]/g, '')}")` }} aria-hidden />}
+      <Poster src={poster} title={title} kind={kind} sub={sub} />
+    </div>
+  );
+}
+
+export function MovieDetails({ entry, onClose, onFilter }: { entry: MovieEntry; onClose: () => void; onFilter?: (f: DetailFilter) => void }) {
+  const progress = useTv((s) => s.progress);
+  const [picked, setPicked] = useState<Channel>(() => preferredVersion(entry, progress));
+  const item = entry.versions.includes(picked) ? picked : entry.versions[0];
+  const p = progress[item.id];
+  const fav = useTv((s) => entry.versions.some((v) => s.favorites.includes(v.id)));
+  const wl = useTv((s) => entry.versions.some((v) => s.watchlist.includes(v.id)));
+  const meta = getMeta(entry.key);
+  const canResume = p && !p.watched && p.pos >= 30;
+  const watched = entry.versions.some((v) => progress[v.id]?.watched);
+  const poster = entry.logo ?? meta?.poster;
+  const toggle = (list: 'favorites' | 'watchlist', on: boolean) => {
+    // Saved under the version being shown; removing clears every version.
+    if (on) entry.versions.forEach((v) => useTv.getState()[list].includes(v.id) && toggleIn(list, v.id));
+    else toggleIn(list, item.id);
+  };
+  return (
+    <Modal title={entry.title} onClose={onClose} wide>
       <div className="tvDetails">
-        <Poster src={item.logo} title={titleOf(item)} sub={item.year ? String(item.year) : undefined} />
+        <Hero meta={meta} poster={poster} title={entry.title} kind="movie" sub={entry.year ? String(entry.year) : undefined} />
         <div className="tvDetailsBody">
-          <p className="tvDetailsMeta">{[item.year, item.group, p?.dur ? fmtDur(p.dur) : undefined].filter(Boolean).join(' · ')}</p>
+          <MetaBlock meta={meta} kind="movie" onFilter={onFilter} extra={[entry.year ? String(entry.year) : undefined, !meta?.runtime && p?.dur ? fmtDur(p.dur) : undefined]} />
+          {entry.versions.length > 1 && (
+            <div className="chips tvVersions" role="radiogroup" aria-label="Version">
+              {entry.versions.map((v) => (
+                <button key={v.id} role="radio" aria-checked={v === item} className={v === item ? 'on' : ''} onClick={() => setPicked(v)}>{versionLabel(v)}</button>
+              ))}
+            </div>
+          )}
           {canResume && <div className="tvResume"><div className="bar"><i style={{ width: `${pct(p) * 100}%` }} /></div><small>{fmtDur(p.pos)} watched{p.dur ? ` of ${fmtDur(p.dur)}` : ''}</small></div>}
-          {p?.watched && <p className="tvWatched"><Check /> Watched</p>}
+          {watched && <p className="tvWatched"><Check /> Watched</p>}
           <div className="row">
             <button className="primary" autoFocus onClick={() => playVod(item.id)}><Play /> {canResume ? `Resume ${fmtDur(p.pos)}` : 'Play'}</button>
             {canResume && <button onClick={() => playVod(item.id, { startOver: true })}><RotateCcw /> Start over</button>}
           </div>
           <div className="row">
-            <button onClick={() => toggleIn('favorites', item.id)}><Heart fill={fav ? 'currentColor' : 'none'} /> {fav ? 'Favorite' : 'Add to favorites'}</button>
-            <button onClick={() => toggleIn('watchlist', item.id)}>{wl ? <BookmarkCheck /> : <BookmarkPlus />} {wl ? 'On watchlist' : 'Watchlist'}</button>
+            <button onClick={() => toggle('favorites', fav)}><Heart fill={fav ? 'currentColor' : 'none'} /> {fav ? 'Favorite' : 'Add to favorites'}</button>
+            <button onClick={() => toggle('watchlist', wl)}>{wl ? <BookmarkCheck /> : <BookmarkPlus />} {wl ? 'On watchlist' : 'Watchlist'}</button>
             <button onClick={() => markWatched(item.id, !p?.watched)}>{p?.watched ? <EyeOff /> : <Eye />} {p?.watched ? 'Mark unwatched' : 'Mark watched'}</button>
           </div>
         </div>
@@ -51,21 +118,23 @@ export function upNextEpisode(show: Show, progress: Record<string, VodProgress>)
   return show.episodes[lastWatched + 1] ?? show.episodes[0];
 }
 
-export function ShowDetails({ show, onClose }: { show: Show; onClose: () => void }) {
+export function ShowDetails({ show, metaKey, onClose, onFilter }: { show: Show; metaKey: string; onClose: () => void; onFilter?: (f: DetailFilter) => void }) {
   const progress = useTv((s) => s.progress);
   const fav = useTv((s) => s.favorites.includes(show.key));
   const wl = useTv((s) => s.watchlist.includes(show.key));
+  const meta = getMeta(metaKey);
   const nextUp = useMemo(() => upNextEpisode(show, progress), [show, progress]);
   const [season, setSeason] = useState(() => nextUp?.series?.season ?? show.seasons[0]?.season ?? 1);
   const eps = show.seasons.find((s) => s.season === season)?.episodes ?? [];
   const np = nextUp ? progress[nextUp.id] : undefined;
   const resuming = np && !np.watched && np.pos >= 30;
+  const seasons = `${show.seasons.length} season${show.seasons.length === 1 ? '' : 's'}`;
   return (
     <Modal title={show.name} onClose={onClose} wide>
       <div className="tvDetails">
-        <Poster src={show.logo} title={show.name} kind="series" sub={`${show.seasons.length} season${show.seasons.length === 1 ? '' : 's'}`} />
+        <Hero meta={meta} poster={show.logo ?? meta?.poster} title={show.name} kind="series" sub={seasons} />
         <div className="tvDetailsBody">
-          <p className="tvDetailsMeta">{show.group} · {show.seasons.length} season{show.seasons.length === 1 ? '' : 's'} · {show.episodes.length} episodes</p>
+          <MetaBlock meta={meta} kind="series" onFilter={onFilter} extra={[meta?.year ? String(meta.year) : undefined, seasons, `${show.episodes.length} episodes`]} />
           <div className="row">
             {nextUp && (
               <button className="primary" autoFocus onClick={() => playVod(nextUp.id)}>

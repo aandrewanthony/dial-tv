@@ -27,6 +27,7 @@ import { GroupPicker } from '../components/channels/GroupPicker';
 import { GuideDataPanel, GuideMappingPanel } from './GuideSettings';
 import { RemoteSettings } from './RemoteSettings';
 import { StartUpSetting } from '../components/tv/StartUp';
+import { MetaSettings } from '../components/tv/MetaSettings';
 
 type Tab = 'sources' | 'channels' | 'mapping' | 'playback' | 'sports' | 'parental' | 'remote' | 'appearance' | 'backup';
 const TABS: [Tab, string][] = [
@@ -103,6 +104,7 @@ function Sources() {
       </section>
 
       <GuideDataPanel />
+      <MetaSettings />
     </div>
   );
 }

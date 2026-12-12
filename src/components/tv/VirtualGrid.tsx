@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useWindowVirtualizer } from '@tanstack/react-virtual';
 
 const GAP = 14;
@@ -7,7 +7,7 @@ const GAP = 14;
  * Window-scrolled virtual grid: only the visible rows of posters are in the DOM, so a library
  * of 50k+ titles scrolls smoothly. Columns adapt to the container width.
  */
-export function VirtualGrid<T>({ items, minWidth = 150, extraHeight = 54, render, getKey, label }: {
+export function VirtualGrid<T>({ items, minWidth = 150, extraHeight = 54, render, getKey, label, onVisible }: {
   items: T[];
   minWidth?: number;
   /** Height below the 2:3 poster (title lines). */
@@ -15,6 +15,8 @@ export function VirtualGrid<T>({ items, minWidth = 150, extraHeight = 54, render
   render: (item: T) => ReactNode;
   getKey: (item: T) => string;
   label?: string;
+  /** Items in the rendered rows (on screen + overscan), after scrolling settles. */
+  onVisible?: (items: T[]) => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(1000);
@@ -42,6 +44,15 @@ export function VirtualGrid<T>({ items, minWidth = 150, extraHeight = 54, render
   const virt = useWindowVirtualizer({ count: rows, estimateSize: () => rowH, overscan: 3, scrollMargin: offset });
   // Row height depends on width: re-measure when it changes.
   useLayoutEffect(() => virt.measure(), [rowH, cols]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const vis = virt.getVirtualItems();
+  const first = vis[0]?.index ?? 0;
+  const last = vis[vis.length - 1]?.index ?? -1;
+  useEffect(() => {
+    if (!onVisible || last < 0) return;
+    const t = setTimeout(() => onVisible(items.slice(first * cols, (last + 1) * cols)), 250);
+    return () => clearTimeout(t);
+  }, [first, last, cols, items, onVisible]);
 
   return (
     <div ref={ref} className="tvVGrid" role="list" aria-label={label} style={{ height: virt.getTotalSize(), position: 'relative' }}>
