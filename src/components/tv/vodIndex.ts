@@ -1,6 +1,6 @@
 import type { Channel } from '../../types';
-import { getMeta, movieMetaKey, showMetaKey, type VodMeta } from '../../lib/vodMeta';
-import { notable } from '../../lib/imdb';
+import { getMeta, movieMetaKey, normGenres, showMetaKey, type VodMeta } from '../../lib/vodMeta';
+import { notable, popOf } from '../../lib/imdb';
 import { cleanName, type Library, type Show } from './library';
 
 /**
@@ -89,17 +89,22 @@ export const decadeOf = (y?: number) => (y ? `${Math.floor(y / 10) * 10}s` : und
  * Facets over a set of titles. `people` = directors for movies, networks for series.
  * Top lists keep names that appear at least twice (a long tail of one-offs isn't browsable).
  */
-export function facets<T>(items: T[], get: (t: T) => { meta?: VodMeta; year?: number; group: string }, kind: 'movie' | 'series'): Facets {
+export function facets<T>(items: T[], get: (t: T) => { meta?: VodMeta; year?: number; group: string; title?: string }, kind: 'movie' | 'series'): Facets {
   const g = new Map<string, number>(), d = new Map<string, number>(), p = new Map<string, number>(), a = new Map<string, number>(), gr = new Map<string, number>(), l = new Map<string, number>();
   for (const it of items) {
-    const { meta, year, group } = get(it);
+    const { meta, year, group, title = '' } = get(it);
+    const k = kind === 'movie' ? 'm' : 's';
     bump(gr, group);
     bump(d, decadeOf(year ?? meta?.year));
-    if (!meta?.ok) continue;
-    meta.genres?.forEach((x) => bump(g, x));
+    if (!meta?.ok) {
+      // Not looked up yet: genres from IMDb's popular list.
+      normGenres(popOf(title, year, k)?.genres ?? []).forEach((x) => bump(g, x));
+      continue;
+    }
+    (meta.genres?.length ? meta.genres : normGenres(popOf(title, year ?? meta.year, k)?.genres ?? [])).forEach((x) => bump(g, x));
     bump(l, meta.lang);
     // Directors / actors: only from titles people know (IMDb votes or very well known), the top billing.
-    const known = notable(meta);
+    const known = notable(meta, title, k);
     if (kind === 'movie') { if (known) meta.directors?.slice(0, 2).forEach((x) => bump(p, x)); }
     else bump(p, meta.network);
     if (known) meta.cast?.slice(0, 5).forEach((x) => bump(a, x));

@@ -94,21 +94,73 @@ async function download(ids: Set<string>) {
   }
 }
 
-/**
- * Relevance for ranking: IMDb votes (log scale) plus rating, else the looked-up popularity score,
- * else 0 — popular mainstream titles first, everything else after.
- */
-export function relevance(m: VodMeta | undefined, title = ''): number {
-  let base = 0;
-  if (m?.ok) {
-    const ir = imdbRating(m.imdb);
-    if (ir && ir.v > 0) base = Math.log10(ir.v + 1) * 10 + ir.r;
-    else if (m.fame != null) base = Math.min(45, m.fame);
-    else base = m.wp ? 8 : 2;
-  }
-  // English first: foreign-language titles stay in the library, just further down.
-  return isForeign(m, title) ? base * 0.45 - 5 : base;
+// ---- Popular titles list (built into the app from IMDb data by scripts/imdb-popular.mjs) ----
+// Every movie / series with a few thousand IMDb votes. Library titles are matched to it by name and
+// year, so every title has a popularity right away — no one-by-one lookups needed.
+
+export interface Pop { v: number; r: number; tt: string; genres: string[] }
+type Row = [string, number, number, number, string, string, string?];
+const pop: { m: Map<string, Row[]>; s: Map<string, Row[]> } = { m: new Map(), s: new Map() };
+let popLoaded = false;
+
+/** Title key for matching: lowercase, no accents / punctuation / leading article. */
+export const normTitle = (t: string) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+  .replace(/&/g, ' and ').replace(/[^a-z0-9]+/g, ' ').trim().replace(/^(the|a|an) /, '');
+
+export function loadPopular() {
+  if (popLoaded) return;
+  popLoaded = true;
+  void import('../data/imdbPopular.js').then(({ default: data }) => {
+    for (const k of ['m', 's'] as const) {
+      for (const row of data[k]) {
+        for (const name of [row[0], row[6]]) {
+          if (!name) continue;
+          const key = normTitle(name);
+          const list = pop[k].get(key);
+          if (list) list.push(row); else pop[k].set(key, [row]);
+        }
+      }
+    }
+    popCache.clear();
+    useImdb.setState((st) => ({ version: st.version + 1 }));
+  }).catch(() => { popLoaded = false; });
 }
+
+const popCache = new Map<string, Pop | null>();
+/** The IMDb popular-list entry for a library title (by name, and year when known). */
+export function popOf(title: string, year: number | undefined, kind: 'm' | 's'): Pop | undefined {
+  const ck = `${kind}|${title}|${year ?? ''}`;
+  const hit = popCache.get(ck);
+  if (hit !== undefined) return hit ?? undefined;
+  const list = pop[kind].get(normTitle(title));
+  let row: Row | undefined;
+  if (list) {
+    // Same name, closest year (within a year); no year known → the most popular one.
+    row = year ? list.find((r) => !r[1] || Math.abs(r[1] - year) <= 1) : list[0];
+  }
+  const out = row ? { v: row[2], r: row[3] / 10, tt: `tt${row[4]}`, genres: row[5] ? row[5].split(',') : [] } : null;
+  if (popLoaded) popCache.set(ck, out);
+  return out ?? undefined;
+}
+
+/**
+ * Relevance for ranking: IMDb votes (log scale) + rating, from the built-in popular list or the
+ * downloaded ratings; titles not on IMDb's popular list always rank below those that are.
+ */
+export function relevance(m: VodMeta | undefined, title = '', year?: number, kind: 'm' | 's' = 'm'): number {
+  const p = title ? popOf(title, year ?? m?.year, kind) : undefined;
+  const ir = p ?? imdbRating(m?.imdb);
+  let base: number;
+  if (ir && ir.v > 0) base = 20 + Math.log10(ir.v + 1) * 10 + ir.r;
+  else if (m?.ok) base = Math.min(18, (m.fame ?? 0) / 3 + (m.wp ? 4 : 0));
+  else base = 0;
+  // English first: foreign-language titles stay in the library, just further down.
+  return isForeign(m, title) ? base * 0.5 - 5 : base;
+}
+
+/** On IMDb's popular list (a few thousand votes or more). */
+export const isPopular = (m: VodMeta | undefined, title = '', year?: number, kind: 'm' | 's' = 'm') =>
+  !!(title && popOf(title, year ?? m?.year, kind)) || (imdbRating(m?.imdb)?.v ?? 0) >= 4000;
 
 /** Non-English original language, or a title written in a non-Latin script (Cyrillic, Arabic, CJK, Hindi…). */
 export function isForeign(m: VodMeta | undefined, title = ''): boolean {
@@ -117,4 +169,4 @@ export function isForeign(m: VodMeta | undefined, title = ''): boolean {
 }
 
 /** Notable enough to count toward the Directors / Actors lists. */
-export const notable = (m: VodMeta | undefined) => relevance(m) >= 40; // ~10k+ IMDb votes, or very well known
+export const notable = (m: VodMeta | undefined, title = '', kind: 'm' | 's' = 'm') => relevance(m, title, undefined, kind) >= 60; // ~10k+ IMDb votes
