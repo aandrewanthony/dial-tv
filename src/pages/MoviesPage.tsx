@@ -1,76 +1,201 @@
-import { useDeferredValue, useMemo, useState } from 'react';
-import { Bookmark, Clapperboard, History, Search, Tv, X } from 'lucide-react';
+import { useCallback, useDeferredValue, useEffect, useMemo, useState, type ReactNode } from 'react';
+import {
+  Bookmark, CalendarRange, Clapperboard, Clock3, Drama, FolderOpen, History, LayoutGrid, Megaphone, Search, Settings2, Sparkles, Tv, User, X,
+} from 'lucide-react';
 import { useApp } from '../store/app';
-import { useTv } from '../store/tv';
+import { useTv, type VodProgress } from '../store/tv';
 import { useRoute } from '../app/router';
-import { buildLibrary, epLabel, titleOf, type Show } from '../components/tv/library';
+import { buildLibrary, cleanName, epLabel, titleOf, type Show } from '../components/tv/library';
 import { Poster } from '../components/tv/Poster';
 import { VirtualGrid } from '../components/tv/VirtualGrid';
-import { MovieDetails, ShowDetails } from '../components/tv/Details';
+import { MovieDetails, ShowDetails, type DetailFilter } from '../components/tv/Details';
 import { VodPlayerView, playVod } from '../components/tv/VodPlayer';
-import type { Channel } from '../types';
+import { buildIndex, decadeOf, facets, type Facet, type MovieEntry } from '../components/tv/vodIndex';
+import { GroupRail, type RailItem } from '../components/channels/GroupRail';
+import { MetaSettings, enrichLine } from '../components/tv/MetaSettings';
+import { Modal } from '../components/ui';
+import { getMeta, loadMeta, prioritize, setTargets, useVodMeta, type VodMeta } from '../lib/vodMeta';
 
-type Tab = 'movies' | 'series' | 'mylist';
-type Sort = 'recent' | 'az' | 'year';
+type Tab = 'movies' | 'series';
+type Sort = 'recent' | 'az' | 'year' | 'rating';
 const collator = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
+const RECENT = 500;
 
-/** Movies & Series: the playlist's VOD library (#/movies), and the player view (#/movies/<id>). */
+/**
+ * Movies & Series: the playlist's VOD library (#/movies), and the player view (#/movies/<id>).
+ * `#/movies/browse:<rail key>` opens the library on a rail entry (e.g. browse:actor:Tom Hanks).
+ */
 export default function MoviesPage() {
   const { param } = useRoute();
-  if (param) return <VodPlayerView id={param} />;
-  return <Library />;
+  if (param && !param.startsWith('browse:')) return <VodPlayerView id={param} />;
+  return <Library initial={param?.slice('browse:'.length)} />;
 }
 
-function Library() {
+const inProgress = (p?: VodProgress) => !!p && !p.watched && p.pos >= 30;
+
+function Library({ initial }: { initial?: string }) {
   const channels = useApp((s) => s.channels);
   const loading = useApp((s) => s.loadingSources);
   const progress = useTv((s) => s.progress);
   const favorites = useTv((s) => s.favorites);
   const watchlist = useTv((s) => s.watchlist);
+  const metaVersion = useVodMeta((s) => s.version);
+  const status = useVodMeta((s) => s.status);
   const lib = useMemo(() => buildLibrary(channels), [channels]);
-  const [tab, setTab] = useState<Tab>(() => (lib.movies.length || !lib.shows.length ? 'movies' : 'series'));
+  const idx = useMemo(() => buildIndex(lib), [lib]);
+  const [tab, setTab] = useState<Tab>(() => (initial?.startsWith('series:') ? 'series' : lib.movies.length || !lib.shows.length ? 'movies' : 'series'));
+  const [rail, setRail] = useState(() => initial?.replace(/^(movies|series):/, '') || 'all');
   const [q, setQ] = useState('');
   const query = useDeferredValue(q.trim().toLowerCase());
-  const [group, setGroup] = useState('');
-  const [year, setYear] = useState('');
   const [sort, setSort] = useState<Sort>('recent');
-  const [openMovie, setOpenMovie] = useState<Channel | null>(null);
+  const [openMovie, setOpenMovie] = useState<MovieEntry | null>(null);
   const [openShow, setOpenShow] = useState<Show | null>(null);
+  const [collapsed, setCollapsed] = useState(false);
+  const [folds, setFolds] = useState<Set<string>>(() => new Set(['sec:groups']));
+  const [settingsOpen, setSettingsOpen] = useState(false);
+
+  // Look titles up in the background (once per library), newest first.
+  useEffect(() => {
+    void loadMeta();
+    const shows = [...lib.shows].sort((a, b) => a.order - b.order);
+    setTargets(
+      [...idx.movies].sort((a, b) => a.order - b.order).map((e) => ({ key: e.key, title: e.title, year: e.year })),
+      shows.map((s) => ({ key: idx.showKeyOf(s), name: s.name })),
+    );
+  }, [lib, idx]);
+
+  const showMeta = useCallback((s: Show) => getMeta(idx.showKeyOf(s)), [idx]);
+  const showYear = (s: Show, m?: VodMeta) => {
+    if (m?.year) return m.year;
+    const ys = s.episodes.map((e) => e.year).filter((y): y is number => !!y);
+    return ys.length ? Math.min(...ys) : undefined;
+  };
+
+  const favSet = useMemo(() => new Set([...favorites, ...watchlist]), [favorites, watchlist]);
+
+  // ---------- facets (fill in as details arrive) ----------
+  const movieFacets = useMemo(() => facets(idx.movies, (e) => ({ meta: getMeta(e.key), year: e.year, group: e.group }), 'movie'), [idx, metaVersion]); // eslint-disable-line react-hooks/exhaustive-deps
+  const showFacets = useMemo(() => facets(lib.shows, (s) => { const m = showMeta(s); return { meta: m, year: showYear(s, m), group: s.group }; }, 'series'), [lib, showMeta, metaVersion]); // eslint-disable-line react-hooks/exhaustive-deps
+  const fx = tab === 'movies' ? movieFacets : showFacets;
+
+  // ---------- rail selection → predicate ----------
+  const [railKind, railValue] = useMemo(() => {
+    const i = rail.indexOf(':');
+    return i < 0 ? [rail, ''] : [rail.slice(0, i), rail.slice(i + 1)];
+  }, [rail]);
+  const metaMatches = (m: VodMeta | undefined, year: number | undefined, group: string) => {
+    switch (railKind) {
+      case 'genre': return !!m?.genres?.includes(railValue);
+      case 'decade': return decadeOf(year ?? m?.year) === railValue;
+      case 'person': return tab === 'movies' ? !!m?.directors?.includes(railValue) : m?.network === railValue;
+      case 'actor': return !!m?.cast?.includes(railValue);
+      case 'group': return group === railValue;
+      default: return true;
+    }
+  };
+
+  const movieText = (e: MovieEntry) => {
+    const m = getMeta(e.key);
+    return `${e.title} ${e.year ?? ''} ${m?.directors?.join(' ') ?? ''} ${m?.cast?.join(' ') ?? ''}`.toLowerCase();
+  };
+  const showText = (s: Show) => {
+    const m = showMeta(s);
+    return `${s.name} ${m?.network ?? ''} ${m?.cast?.join(' ') ?? ''}`.toLowerCase();
+  };
 
   const movies = useMemo(() => {
-    let out = lib.movies;
-    if (group) out = out.filter((m) => m.group === group);
-    if (year) out = out.filter((m) => String(m.year ?? '') === year);
-    if (query) out = out.filter((m) => lib.lower.get(m.id)!.includes(query));
-    if (sort === 'az') out = [...out].sort((a, b) => collator.compare(titleOf(a), titleOf(b)));
-    else if (sort === 'year') out = [...out].sort((a, b) => (b.year ?? 0) - (a.year ?? 0) || collator.compare(titleOf(a), titleOf(b)));
-    return out;
-  }, [lib, group, year, query, sort]);
-
-  const shows = useMemo(() => {
-    let out = lib.shows;
-    if (group) out = out.filter((s) => s.group === group);
-    if (year) out = out.filter((s) => s.episodes.some((e) => String(e.year ?? '') === year));
-    if (query) out = out.filter((s) => s.lower.includes(query) || s.group.toLowerCase().includes(query));
-    if (sort === 'az') out = [...out].sort((a, b) => collator.compare(a.name, b.name));
-    else if (sort === 'year') out = [...out].sort((a, b) => (Math.max(0, ...b.episodes.map((e) => e.year ?? 0))) - Math.max(0, ...a.episodes.map((e) => e.year ?? 0)));
+    if (tab !== 'movies') return [];
+    let out: MovieEntry[];
+    if (query) out = idx.movies.filter((e) => movieText(e).includes(query));
+    else if (railKind === 'continue') {
+      const at = (e: MovieEntry) => Math.max(0, ...e.versions.map((v) => (inProgress(progress[v.id]) ? progress[v.id].at : 0)));
+      return idx.movies.filter((e) => at(e) > 0).sort((a, b) => at(b) - at(a));
+    } else if (railKind === 'recent') return [...idx.movies].sort((a, b) => a.order - b.order).slice(0, RECENT);
+    else if (railKind === 'mylist') out = idx.movies.filter((e) => e.versions.some((v) => favSet.has(v.id)));
+    else out = railKind === 'all' ? idx.movies : idx.movies.filter((e) => metaMatches(getMeta(e.key), e.year, e.group));
+    const score = (e: MovieEntry) => getMeta(e.key)?.score ?? -1;
+    if (sort === 'az') out = [...out].sort((a, b) => collator.compare(a.title, b.title));
+    else if (sort === 'year') out = [...out].sort((a, b) => (b.year ?? 0) - (a.year ?? 0) || a.order - b.order);
+    else if (sort === 'rating') out = [...out].sort((a, b) => score(b) - score(a) || a.order - b.order);
     else out = [...out].sort((a, b) => a.order - b.order);
     return out;
-  }, [lib, group, year, query, sort]);
+  }, [tab, idx, query, railKind, railValue, sort, progress, favSet, metaVersion]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const continueRow = useMemo(() => Object.entries(progress)
-    .filter(([id, p]) => !p.watched && p.pos >= 30 && lib.byId.has(id))
-    .sort((a, b) => b[1].at - a[1].at)
-    .slice(0, 24)
-    .map(([id, p]) => ({ item: lib.byId.get(id)!, p })), [progress, lib]);
+  const showLastAt = useCallback((s: Show) => Math.max(0, ...s.episodes.map((e) => progress[e.id]?.at ?? 0)), [progress]);
+  const shows = useMemo(() => {
+    if (tab !== 'series') return [];
+    let out: Show[];
+    if (query) out = lib.shows.filter((s) => showText(s).includes(query));
+    else if (railKind === 'continue') return lib.shows.filter((s) => s.episodes.some((e) => inProgress(progress[e.id]) || progress[e.id]?.watched) && showLastAt(s) > 0).sort((a, b) => showLastAt(b) - showLastAt(a));
+    else if (railKind === 'recent') return [...lib.shows].sort((a, b) => a.order - b.order).slice(0, RECENT);
+    else if (railKind === 'mylist') out = lib.shows.filter((s) => favSet.has(s.key));
+    else out = railKind === 'all' ? lib.shows : lib.shows.filter((s) => { const m = showMeta(s); return metaMatches(m, showYear(s, m), s.group); });
+    const score = (s: Show) => showMeta(s)?.score ?? -1;
+    if (sort === 'az') out = [...out].sort((a, b) => collator.compare(a.name, b.name));
+    else if (sort === 'year') out = [...out].sort((a, b) => (showYear(b, showMeta(b)) ?? 0) - (showYear(a, showMeta(a)) ?? 0) || a.order - b.order);
+    else if (sort === 'rating') out = [...out].sort((a, b) => score(b) - score(a) || a.order - b.order);
+    else out = [...out].sort((a, b) => a.order - b.order);
+    return out;
+  }, [tab, lib, query, railKind, railValue, sort, progress, favSet, showMeta, showLastAt, metaVersion]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const myList = useMemo(() => {
-    const keys = [...new Set([...watchlist, ...favorites])];
-    return keys.map((k) => (k.startsWith('show:') ? lib.showByKey.get(k) : lib.byId.get(k))).filter(Boolean) as (Channel | Show)[];
-  }, [watchlist, favorites, lib]);
+  // ---------- rail ----------
+  const continueCount = useMemo(() => (tab === 'movies'
+    ? idx.movies.filter((e) => e.versions.some((v) => inProgress(progress[v.id]))).length
+    : lib.shows.filter((s) => s.episodes.some((e) => inProgress(progress[e.id]) || progress[e.id]?.watched)).length), [tab, idx, lib, progress]);
+  const myListCount = tab === 'movies' ? idx.movies.filter((e) => e.versions.some((v) => favSet.has(v.id))).length : lib.shows.filter((s) => favSet.has(s.key)).length;
 
-  const groups = tab === 'series' ? lib.seriesGroups : lib.movieGroups;
-  const favSet = useMemo(() => new Set(favorites), [favorites]);
+  const railItems = useMemo(() => {
+    const total = tab === 'movies' ? idx.movies.length : lib.shows.length;
+    const items: RailItem[] = [
+      { key: 'all', label: tab === 'movies' ? 'All movies' : 'All series', count: total, icon: <LayoutGrid /> },
+      { key: 'continue', label: 'Continue watching', count: continueCount, icon: <History />, dim: !continueCount && rail !== 'continue' },
+      { key: 'recent', label: 'Recently added', count: Math.min(RECENT, total), icon: <Sparkles /> },
+      { key: 'mylist', label: 'My List', count: myListCount, icon: <Bookmark /> },
+    ];
+    const section = (sec: string, title: string, list: Facet, prefix: string, icon: ReactNode, building: boolean) => {
+      const open = !folds.has(sec);
+      // A name picked from a details panel that isn't in the top list still shows (selected) here.
+      const picked = rail.startsWith(prefix + ':') && !list.some(([k]) => `${prefix}:${k}` === rail) ? rail.slice(prefix.length + 1) : null;
+      const rows: Facet = picked ? [[picked, -1], ...list] : list;
+      if (!rows.length) {
+        items.push({ key: `${sec}:empty`, label: building ? 'Building…' : 'None yet', count: 0, dim: true, section: title, sectionKey: sec, sectionOpen: open, headerOnly: !open });
+        return;
+      }
+      if (!open) { items.push({ key: `${sec}:h`, label: '', count: 0, section: title, sectionKey: sec, sectionOpen: false, headerOnly: true }); return; }
+      rows.forEach(([k, c], i) => items.push({
+        key: `${prefix}:${k}`, label: k, count: c < 0 ? 0 : c, icon,
+        ...(i === 0 ? { section: title, sectionKey: sec, sectionOpen: true } : {}),
+      }));
+    };
+    const st = tab === 'movies' ? status.movies : status.shows;
+    const building = st.checked < st.total;
+    section('sec:genres', 'GENRES', fx.genres, 'genre', <Drama />, building);
+    section('sec:decades', 'DECADES', fx.decades, 'decade', <CalendarRange />, false);
+    section('sec:people', tab === 'movies' ? 'DIRECTORS' : 'NETWORKS', fx.people, 'person', tab === 'movies' ? <Megaphone /> : <Tv />, building);
+    section('sec:actors', 'ACTORS', fx.actors, 'actor', <User />, building);
+    // Provider categories: only useful when a category holds more than one title.
+    section('sec:groups', 'PLAYLIST CATEGORIES', fx.groups.filter(([, c]) => c > 1).slice(0, 80), 'group', <FolderOpen />, false);
+    return items;
+  }, [tab, idx, lib, fx, folds, rail, continueCount, myListCount, status]);
+
+  const pickRail = (key: string) => {
+    if (key.endsWith(':empty') || key.endsWith(':h')) return;
+    setRail(key);
+    setQ('');
+    window.scrollTo({ top: 0 });
+  };
+  const toggleFold = (sec: string) => setFolds((f) => { const n = new Set(f); if (n.has(sec)) n.delete(sec); else n.add(sec); return n; });
+  const onFilter = (f: DetailFilter) => {
+    setOpenMovie(null);
+    setOpenShow(null);
+    const sec = f.kind === 'genre' ? 'sec:genres' : f.kind === 'person' ? 'sec:people' : 'sec:actors';
+    setFolds((x) => { const n = new Set(x); n.delete(sec); return n; });
+    pickRail(`${f.kind}:${f.value}`);
+  };
+  const switchTab = (t: Tab) => { setTab(t); setRail('all'); setQ(''); };
+
+  const onVisibleMovies = useCallback((items: MovieEntry[]) => prioritize(items.map((e) => e.key)), []);
+  const onVisibleShows = useCallback((items: Show[]) => prioritize(items.map((s) => idx.showKeyOf(s))), [idx]);
 
   if (!lib.movies.length && !lib.shows.length) {
     return (
@@ -82,86 +207,121 @@ function Library() {
     );
   }
 
-  const movieCard = (m: Channel) => {
-    const p = progress[m.id];
+  const movieCard = (e: MovieEntry) => {
+    const m = getMeta(e.key);
+    const pv = e.versions.map((v) => progress[v.id]).find((p) => p && (p.watched || p.pos > 0));
     return (
-      <button className="tvCard" onClick={() => setOpenMovie(m)} title={titleOf(m)}>
-        <Poster src={m.logo} title={titleOf(m)} sub={m.year ? String(m.year) : undefined} progress={p?.dur ? p.pos / p.dur : undefined} watched={p?.watched} fav={favSet.has(m.id)} />
-        <b>{titleOf(m)}</b>
-        <small>{[m.year, m.group].filter(Boolean).join(' · ')}</small>
+      <button className="tvCard" onClick={() => setOpenMovie(e)} title={e.title}>
+        <Poster src={e.logo ?? m?.poster} title={e.title} sub={e.year ? String(e.year) : undefined} progress={pv?.dur ? pv.pos / pv.dur : undefined} watched={pv?.watched} fav={e.versions.some((v) => favorites.includes(v.id))} />
+        <b>{e.title}</b>
+        <small>{[e.year, m?.genres?.[0], m?.directors?.[0]].filter(Boolean).join(' · ') || e.group}</small>
       </button>
     );
   };
-  const showCard = (s: Show) => (
-    <button className="tvCard" onClick={() => setOpenShow(s)} title={s.name}>
-      <Poster src={s.logo} title={s.name} kind="series" sub={`${s.seasons.length} season${s.seasons.length === 1 ? '' : 's'}`} fav={favSet.has(s.key)} />
-      <b>{s.name}</b>
-      <small>{s.seasons.length} season{s.seasons.length === 1 ? '' : 's'} · {s.episodes.length} ep</small>
-    </button>
-  );
+  const showCard = (s: Show) => {
+    const m = showMeta(s);
+    return (
+      <button className="tvCard" onClick={() => setOpenShow(s)} title={s.name}>
+        <Poster src={s.logo ?? m?.poster} title={s.name} kind="series" sub={`${s.seasons.length} season${s.seasons.length === 1 ? '' : 's'}`} fav={favorites.includes(s.key)} />
+        <b>{s.name}</b>
+        <small>{[m?.network, m?.genres?.[0], `${s.seasons.length} season${s.seasons.length === 1 ? '' : 's'}`].filter(Boolean).join(' · ')}</small>
+      </button>
+    );
+  };
+
+  const curLabel = query ? `Search “${q.trim()}”` : railItems.find((i) => i.key === rail)?.label ?? (railValue || 'All');
+  const count = tab === 'movies' ? movies.length : shows.length;
+  const line = enrichLine(status, tab === 'movies' ? 'movie' : 'series');
+  const sortable = !['continue', 'recent'].includes(railKind) || !!query;
 
   return (
     <div className="tvLibrary">
-      <div className="guideBar">
-        <div className="chips" role="tablist" aria-label="Library">
-          <button role="tab" aria-selected={tab === 'movies'} className={tab === 'movies' ? 'on' : ''} onClick={() => { setTab('movies'); setGroup(''); }}><Clapperboard /> Movies · {lib.movies.length}</button>
-          <button role="tab" aria-selected={tab === 'series'} className={tab === 'series' ? 'on' : ''} onClick={() => { setTab('series'); setGroup(''); }}><Tv /> Series · {lib.shows.length}</button>
-          <button role="tab" aria-selected={tab === 'mylist'} className={tab === 'mylist' ? 'on' : ''} onClick={() => setTab('mylist')}><Bookmark /> My List · {myList.length}</button>
+      <div className={`vodLayout ${collapsed ? 'railCollapsed' : ''}`}>
+        <div className="vodRail">
+          <div className="chips vodTabs" role="tablist" aria-label="Library">
+            <button role="tab" aria-selected={tab === 'movies'} className={tab === 'movies' ? 'on' : ''} onClick={() => switchTab('movies')}><Clapperboard /> Movies</button>
+            <button role="tab" aria-selected={tab === 'series'} className={tab === 'series' ? 'on' : ''} onClick={() => switchTab('series')}><Tv /> Series</button>
+          </div>
+          <GroupRail
+            items={railItems}
+            value={query ? '' : rail}
+            onChange={pickRail}
+            onToggle={toggleFold}
+            collapsed={collapsed}
+            onCollapse={setCollapsed}
+            onChoose={() => setSettingsOpen(true)}
+            heading={tab === 'movies' ? 'MOVIES' : 'SERIES'}
+            chooseLabel="Movie & series details"
+            chooseIcon={<Settings2 />}
+            allLabel={tab === 'movies' ? 'All movies' : 'All series'}
+          />
         </div>
-        <div className="tvFilters">
-          <label className="tvSearch"><Search /><input className="field small" placeholder={tab === 'series' ? 'Search shows' : 'Search movies'} value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search library" />
-            {q && <button className="icon" onClick={() => setQ('')} aria-label="Clear search"><X /></button>}
-          </label>
-          {tab !== 'mylist' && (
-            <>
-              <select className="field small" value={group} onChange={(e) => setGroup(e.target.value)} aria-label="Genre / group">
-                <option value="">All genres</option>
-                {groups.map((g) => <option key={g} value={g}>{g}</option>)}
-              </select>
-              <select className="field small" value={year} onChange={(e) => setYear(e.target.value)} aria-label="Year">
-                <option value="">Any year</option>
-                {lib.years.map((y) => <option key={y} value={y}>{y}</option>)}
-              </select>
-              <select className="field small" value={sort} onChange={(e) => setSort(e.target.value as Sort)} aria-label="Sort">
-                <option value="recent">Recently added</option>
-                <option value="az">A–Z</option>
-                <option value="year">Year</option>
-              </select>
-            </>
+        <div className="vodMain">
+          <div className="vodLibBar">
+            <div className="lineupTitle">
+              <b>{railKind === 'person' && !query ? (tab === 'movies' ? `Directed by ${railValue}` : `On ${railValue}`) : railKind === 'actor' && !query ? `With ${railValue}` : curLabel}</b>
+              <small>{count.toLocaleString()} {tab === 'movies' ? `movie${count === 1 ? '' : 's'}` : `show${count === 1 ? '' : 's'}`}{line ? ` · ${line}` : ''}</small>
+            </div>
+            <label className="lineupSearch">
+              <Search />
+              <input className="field small" placeholder={tab === 'movies' ? 'Title, director or actor' : 'Show, network or actor'} value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search library" />
+              {q && <button className="icon" onClick={() => setQ('')} aria-label="Clear search"><X /></button>}
+            </label>
+            <select className="field small" value={sort} onChange={(e) => setSort(e.target.value as Sort)} aria-label="Sort" disabled={!sortable} title={sortable ? 'Sort' : 'This list has its own order'}>
+              <option value="recent">Recently added</option>
+              <option value="az">Title A–Z</option>
+              <option value="year">Year</option>
+              <option value="rating">Rating</option>
+            </select>
+          </div>
+
+          {!query && rail === 'all' && <ContinueRow tab={tab} lib={lib} progress={progress} />}
+
+          {tab === 'movies' && (movies.length
+            ? <VirtualGrid label="Movies" items={movies} getKey={(e) => e.key} render={movieCard} onVisible={onVisibleMovies} />
+            : <EmptyList rail={railKind} building={status.movies.checked < status.movies.total} />)}
+          {tab === 'series' && (shows.length
+            ? <VirtualGrid label="Series" items={shows} getKey={(s) => s.key} render={showCard} onVisible={onVisibleShows} />
+            : <EmptyList rail={railKind} building={status.shows.checked < status.shows.total} />)}
+          {sort === 'rating' && sortable && tab === 'movies' && status.source === 'free' && (
+            <p className="small muted vodNote"><Clock3 /> Movie ratings come from TMDB — add a free key in <button className="link" onClick={() => setSettingsOpen(true)}>details settings</button>. Unrated titles are listed last.</p>
           )}
         </div>
       </div>
 
-      {!query && continueRow.length > 0 && tab !== 'mylist' && (
-        <section className="tvRowSection" aria-label="Continue watching">
-          <h3 className="tvRowTitle"><History /> Continue watching</h3>
-          <div className="tvRow">
-            {continueRow.map(({ item, p }) => (
-              <button key={item.id} className="tvCard wide" onClick={() => playVod(item.id)} title={`Resume ${titleOf(item)}`}>
-                <Poster src={item.logo} title={item.series?.show ?? titleOf(item)} kind={item.kind === 'series' ? 'series' : 'movie'} progress={p.dur ? p.pos / p.dur : 0.02} />
-                <b>{item.series ? item.series.show : titleOf(item)}</b>
-                <small>{item.series ? epLabel(item) : item.year ?? ''}</small>
-              </button>
-            ))}
-          </div>
-        </section>
-      )}
-
-      {tab === 'movies' && (movies.length
-        ? <VirtualGrid label="Movies" items={movies} getKey={(m) => m.id} render={movieCard} />
-        : <p className="muted">No movies match.</p>)}
-      {tab === 'series' && (shows.length
-        ? <VirtualGrid label="Series" items={shows} getKey={(s) => s.key} render={showCard} />
-        : <p className="muted">No shows match.</p>)}
-      {tab === 'mylist' && (() => {
-        const shown = myList.filter((x) => !query || ('key' in x ? x.lower : lib.lower.get(x.id) ?? '').includes(query));
-        return shown.length
-          ? <VirtualGrid label="My List" items={shown} getKey={(x) => ('key' in x ? x.key : x.id)} render={(x) => ('key' in x ? showCard(x) : movieCard(x))} />
-          : <p className="muted">Add movies and shows with ♥ or Watchlist in their details.</p>;
-      })()}
-
-      {openMovie && <MovieDetails item={openMovie} onClose={() => setOpenMovie(null)} />}
-      {openShow && <ShowDetails show={openShow} onClose={() => setOpenShow(null)} />}
+      {openMovie && <MovieDetails entry={openMovie} onClose={() => setOpenMovie(null)} onFilter={onFilter} />}
+      {openShow && <ShowDetails show={openShow} metaKey={idx.showKeyOf(openShow)} onClose={() => setOpenShow(null)} onFilter={onFilter} />}
+      {settingsOpen && <Modal title="Movie & series details" onClose={() => setSettingsOpen(false)} wide><MetaSettings /></Modal>}
     </div>
+  );
+}
+
+function EmptyList({ rail, building }: { rail: string; building: boolean }) {
+  if (rail === 'continue') return <p className="muted">Nothing in progress. Movies and episodes you start show up here.</p>;
+  if (rail === 'mylist') return <p className="muted">Add movies and shows with ♥ or Watchlist in their details.</p>;
+  return <p className="muted">{building ? 'Nothing here yet — details are still being looked up.' : 'Nothing matches.'}</p>;
+}
+
+/** Resume row above "All": the latest in-progress movies and episodes. */
+function ContinueRow({ tab, lib, progress }: { tab: Tab; lib: ReturnType<typeof buildLibrary>; progress: Record<string, VodProgress> }) {
+  const row = useMemo(() => Object.entries(progress)
+    .filter(([id, p]) => inProgress(p) && lib.byId.get(id)?.kind === (tab === 'movies' ? 'movie' : 'series'))
+    .sort((a, b) => b[1].at - a[1].at)
+    .slice(0, 24)
+    .map(([id, p]) => ({ item: lib.byId.get(id)!, p })), [progress, lib, tab]);
+  if (!row.length) return null;
+  return (
+    <section className="tvRowSection" aria-label="Continue watching">
+      <h3 className="tvRowTitle"><History /> Continue watching</h3>
+      <div className="tvRow">
+        {row.map(({ item, p }) => (
+          <button key={item.id} className="tvCard wide" onClick={() => playVod(item.id)} title={`Resume ${titleOf(item)}`}>
+            <Poster src={item.logo} title={item.series?.show ?? titleOf(item)} kind={item.kind === 'series' ? 'series' : 'movie'} progress={p.dur ? p.pos / p.dur : 0.02} />
+            <b>{item.series ? item.series.show : titleOf(item)}</b>
+            <small>{item.series ? epLabel(item) : cleanName(item).year ?? ''}</small>
+          </button>
+        ))}
+      </div>
+    </section>
   );
 }

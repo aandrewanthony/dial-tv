@@ -1,5 +1,6 @@
 import type { Channel } from '../../types';
 import { vodItems } from '../../store/app';
+import { parseVodName } from '../../lib/vodTitle';
 
 /** A show and its episodes, grouped from playlist episodes (memoized per channels array). */
 export interface Show {
@@ -35,7 +36,18 @@ export interface Library {
 }
 
 export const showKey = (name: string) => `show:${name.toLowerCase()}`;
-export const titleOf = (c: Channel) => c.title || c.name;
+const nameCache = new WeakMap<Channel, { title: string; year?: number }>();
+/** Movies: clean title + year from the raw playlist name ("Lyst (2017) 5 1-WORLD [WEB]" → Lyst, 2017), memoized per channel. */
+export function cleanName(c: Channel): { title: string; year?: number } {
+  let v = nameCache.get(c);
+  if (!v) {
+    const p = c.kind === 'movie' ? parseVodName(c.name) : { title: '', year: undefined };
+    v = { title: p.title || c.title || c.name, year: p.year ?? c.year };
+    nameCache.set(c, v);
+  }
+  return v;
+}
+export const titleOf = (c: Channel) => (c.kind === 'movie' ? cleanName(c).title : c.title || c.name);
 export const epLabel = (c: Channel) => (c.series ? `S${c.series.season} E${c.series.episode}` : '');
 /** Episode name without the show name and S01E02 marker ("Pilot"), or "Episode 2". */
 export function episodeName(c: Channel): string {
