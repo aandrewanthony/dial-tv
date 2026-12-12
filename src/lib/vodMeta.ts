@@ -132,9 +132,22 @@ const s = (v: unknown) => (typeof v === 'string' ? v : undefined);
 const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
 const arr = (v: unknown) => (Array.isArray(v) ? (v as J[]) : []);
 
+/** One name per network: HBO Max / Max originals count as HBO, and so on. */
+export function normNetwork(n?: string): string | undefined {
+  if (!n) return undefined;
+  if (/^(hbo( max)?|max)$/i.test(n)) return 'HBO';
+  if (/^(amazon( prime)?( video)?|prime video)$/i.test(n)) return 'Prime Video';
+  if (/^(apple ?tv\+?|apple tv)$/i.test(n)) return 'Apple TV+';
+  if (/^(paramount\+|paramount plus)$/i.test(n)) return 'Paramount+';
+  if (/^(disney\+|disney plus)$/i.test(n)) return 'Disney+';
+  if (/^peacock( premium)?$/i.test(n)) return 'Peacock';
+  if (/^showtime$/i.test(n)) return 'Showtime';
+  return n;
+}
+
 /** TVmaze singlesearch (embed=cast) → meta, or null when it is a different show. */
-export function fromTvmaze(name: string, j: J | null): Partial<VodMeta> | null {
-  if (!j || !s(j.name) || !titlesMatch(s(j.name)!, name)) return null;
+export function fromTvmaze(name: string, j: J | null, exact = false): Partial<VodMeta> | null {
+  if (!j || !s(j.name) || (!exact && !titlesMatch(s(j.name)!, name))) return null;
   const type = s(j.type);
   const net = (j.network as J | null)?.name ?? (j.webChannel as J | null)?.name;
   const image = j.image as J | null;
@@ -143,7 +156,7 @@ export function fromTvmaze(name: string, j: J | null): Partial<VodMeta> | null {
     year: yearOf(s(j.premiered)),
     genres: normGenres([...arr(j.genres).map(String), type && type !== 'Scripted' ? type : undefined]),
     cast: uniq(arr((j._embedded as J | undefined)?.cast).map((c) => s((c.person as J | undefined)?.name) ?? '')).slice(0, 20),
-    network: s(net),
+    network: normNetwork(s(net)),
     plot: plainText(s(j.summary)),
     poster: img(s(image?.original) ?? s(image?.medium)),
     score: n((j.rating as J | null)?.average),
@@ -203,7 +216,7 @@ export function loadMeta(): Promise<void> {
         const keys = st.getAllKeys();
         const vals = st.getAll();
         t.oncomplete = () => {
-          keys.result.forEach((k, i) => metas.set(String(k), vals.result[i] as VodMeta));
+          keys.result.forEach((k, i) => { const v = vals.result[i] as VodMeta; if (v?.network) v.network = normNetwork(v.network); metas.set(String(k), v); });
           resolve();
         };
         t.onerror = t.onabort = () => resolve();
@@ -268,6 +281,8 @@ function needs(key: string, src: string) {
   // Matched before the fame / language fields existed: ask once more.
   if (src === 'w' && m.ok && !m.tried.includes('X')) return true;
   if (src === 'v' && m.ok && !m.tried.includes('U')) return true;
+  // Shows matched by name before: ask TVmaze again by IMDb id once Cinemeta has found it.
+  if (src === 'v' && m.imdb && !m.tried.includes('N') && showByKey.has(key)) return true;
   if (src === 't' && m.ok && m.fame == null && !m.tried.includes('T')) return true;
   return !m.ok && Date.now() - m.at > RETRY_NO_MATCH;
 }
@@ -365,8 +380,23 @@ async function getJson(url: string, init?: RequestInit, timeoutMs = 25000): Prom
 }
 
 async function lookupShow(t: ShowTarget) {
-  const j = await getJson(`https://api.tvmaze.com/singlesearch/shows?${new URLSearchParams({ q: t.name, embed: 'cast' })}`);
-  save(t.key, 'v', fromTvmaze(t.name, j));
+  // Exact by IMDb id (from Cinemeta) when known; otherwise TVmaze's name search.
+  const tt = metas.get(t.key)?.imdb;
+  let found: Partial<VodMeta> | null = null;
+  if (tt) {
+    const hit = await getJson(`https://api.tvmaze.com/lookup/shows?imdb=${tt}`).catch((e) => { if (e instanceof HttpError && e.status === 404) return null; throw e; });
+    const id = (hit as J | null)?.id;
+    if (id != null) found = fromTvmaze(t.name, await getJson(`https://api.tvmaze.com/shows/${id}?embed=cast`), true);
+  }
+  if (!found) found = fromTvmaze(t.name, await getJson(`https://api.tvmaze.com/singlesearch/shows?${new URLSearchParams({ q: t.name, embed: 'cast' })}`).catch((e) => { if (e instanceof HttpError && e.status === 404) return null; throw e; }));
+  if (found && tt) {
+    // A by-id match is right: replace what an earlier name match put there.
+    const prev = metas.get(t.key);
+    if (prev) { prev.network = undefined; }
+  }
+  save(t.key, 'v', found, !!(found && tt));
+  const m0 = metas.get(t.key);
+  if (m0 && tt && !m0.tried.includes('N')) m0.tried += 'N';
   const m = metas.get(t.key);
   if (m && !m.tried.includes('U')) m.tried += 'U'; // asked with popularity + language
 }
@@ -637,11 +667,10 @@ function start() {
       return true;
     });
     // TVmaze allows 20 calls / 10 s; we use under 2 / s.
-    void loop('TVmaze', 700, async () => {
-      const [k] = pick('s', 'v', 1);
-      const t = k && showByKey.get(k);
-      if (!t) return false;
-      await lookupShow(t);
+    void loop('TVmaze', 500, async () => {
+      const ks = pick('s', 'v', 2);
+      if (!ks.length) return false;
+      await Promise.all(ks.map((k) => { const t = showByKey.get(k); return t ? lookupShow(t) : undefined; }));
       return true;
     });
     void loop('TMDB', 400, async () => {

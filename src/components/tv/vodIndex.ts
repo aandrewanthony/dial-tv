@@ -1,5 +1,5 @@
 import type { Channel } from '../../types';
-import { getMeta, movieMetaKey, normGenres, showMetaKey, type VodMeta } from '../../lib/vodMeta';
+import { getMeta, movieMetaKey, normGenres, showMetaKey, type VodMeta, normNetwork } from '../../lib/vodMeta';
 import { notable, popOf } from '../../lib/imdb';
 import { isBadVersion } from '../../lib/badVersions';
 import { cleanName, type Library, type Show } from './library';
@@ -112,7 +112,7 @@ export function facets<T>(items: T[], get: (t: T) => { meta?: VodMeta; year?: nu
     // Directors / actors: only from titles people know (IMDb votes or very well known), the top billing.
     const known = notable(meta, title, k);
     if (kind === 'movie') { if (known) meta.directors?.slice(0, 2).forEach((x) => bump(p, x)); }
-    else bump(p, meta.network);
+    else bump(p, normNetwork(meta.network));
     if (known) meta.cast?.slice(0, 5).forEach((x) => bump(a, x));
   }
   return {
