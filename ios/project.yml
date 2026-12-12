@@ -18,7 +18,7 @@ targets:
       path: Info.plist
       properties:
         CFBundleDisplayName: Dial TV
-        CFBundleShortVersionString: "0.9.7"
+        CFBundleShortVersionString: "0.9.8"
         CFBundleVersion: "7"
         UILaunchScreen: {}
         UIRequiresFullScreen: false
