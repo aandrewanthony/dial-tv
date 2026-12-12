@@ -69,15 +69,18 @@ function Library({ initial }: { initial?: string }) {
   const [folds, setFolds] = useState<Set<string>>(() => new Set(['sec:groups', 'sec:langs']));
   const [settingsOpen, setSettingsOpen] = useState(false);
 
-  // Look titles up in the background (once per library), newest first.
+  // Look titles up in the background (once per library): the popular ones (on IMDb's list) first,
+  // most-voted first, then the rest newest first — so posters and details fill in where it matters.
   useEffect(() => {
     void loadMeta();
-    const shows = [...lib.shows].sort((a, b) => a.order - b.order);
+    const movieRank = (e: MovieEntry) => popOf(e.title, e.year, 'm')?.v ?? 0;
+    const showRank = (s: Show) => popOf(s.name, undefined, 's')?.v ?? 0;
+    const shows = [...lib.shows].sort((a, b) => showRank(b) - showRank(a) || a.order - b.order);
     setTargets(
-      [...idx.movies].sort((a, b) => a.order - b.order).map((e) => ({ key: e.key, title: e.title, year: e.year })),
+      [...idx.movies].sort((a, b) => movieRank(b) - movieRank(a) || a.order - b.order).map((e) => ({ key: e.key, title: e.title, year: e.year })),
       shows.map((s) => ({ key: idx.showKeyOf(s), name: s.name })),
     );
-  }, [lib, idx]);
+  }, [lib, idx, imdbVersion]);
 
   const showMeta = useCallback((s: Show) => getMeta(idx.showKeyOf(s)), [idx]);
   const showYear = (s: Show, m?: VodMeta) => {
@@ -437,10 +440,10 @@ function LibraryHome({ tab, lib, progress, movies, shows, genres, people, showMe
   // Featured: the newest title that has artwork and a plot (falls back to the newest one).
   const featured = useMemo(() => {
     if (tab === 'movies') {
-      const e = [...(recommended as MovieEntry[]), ...freshMovies.slice(0, 60)].find((x) => { const m = getMeta(x.key); return (m?.backdrop || m?.poster) && m?.plot; }) ?? recentMovies[0];
+      const e = [...(recommended as MovieEntry[]), ...freshMovies.slice(0, 60)].find((x) => { const m = getMeta(x.key); return (m?.backdrop || m?.poster) && m?.plot; }) ?? freshMovies[0] ?? popularMovies[0];
       return e ? { kind: 'movie' as const, e, m: getMeta(e.key) } : undefined;
     }
-    const s = [...(recommended as Show[]), ...freshShows.slice(0, 60)].find((x) => { const m = showMeta(x); return (m?.backdrop || m?.poster || x.logo) && m?.plot; }) ?? recentShows[0];
+    const s = [...(recommended as Show[]), ...freshShows.slice(0, 60)].find((x) => { const m = showMeta(x); return (m?.backdrop || m?.poster || x.logo) && m?.plot; }) ?? freshShows[0] ?? popularShows[0];
     return s ? { kind: 'show' as const, s, m: showMeta(s) } : undefined;
   }, [tab, freshMovies, freshShows, showMeta, recommended]);
 
