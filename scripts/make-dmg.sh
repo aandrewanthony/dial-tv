@@ -13,7 +13,12 @@ for pair in "arm64:release/mac-arm64" "x64:release/mac"; do
   ln -s /Applications "$STAGE/Applications"   # drag-to-install target
   OUT="release/Dial-TV-$VERSION-mac-$ARCH.dmg"
   rm -f "$OUT"
-  hdiutil create -volname "Dial TV" -srcfolder "$STAGE" -fs HFS+ -format UDZO -imagekey zlib-level=9 -ov "$OUT"
+  # hdiutil sometimes fails with "Resource busy" on CI runners: retry a few times before giving up.
+  for try in 1 2 3 4; do
+    hdiutil create -volname "Dial TV" -srcfolder "$STAGE" -fs HFS+ -format UDZO -imagekey zlib-level=9 -ov "$OUT" && break
+    [ "$try" = 4 ] && exit 1
+    echo "hdiutil busy, retrying ($try)"; sleep $((try * 10))
+  done
   hdiutil verify "$OUT"
   echo "built $OUT ($(du -h "$OUT" | cut -f1))"
 done
