@@ -15,7 +15,7 @@ import { MAX_DAYS } from '../workers/epgCore';
 import { GuideRefresh as GuideRefreshBar } from '../components/GuideRefresh';
 
 const REFRESH_OPTS: [GuideRefresh, string][] = [['6h', 'Every 6 hours'], ['12h', 'Every 12 hours'], ['daily', 'Once a day']];
-const PL_OPTS: [PlaylistRefresh, string][] = [['manual', 'Manual'], ['daily', 'Once a day']];
+const PL_OPTS: [PlaylistRefresh, string][] = [['manual', 'Manual'], ['startup', 'Every app start'], ['daily', 'Once a day']];
 
 const when = (t?: number) => (t ? new Date(t).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '');
 

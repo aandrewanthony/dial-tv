@@ -25,7 +25,7 @@ import { clearGuideCache, readGuideCache, readGuidePrefs, writeGuidePrefs } from
 import { runGuideJob, type GuideJobProgress, type GuideJobRequest, type GuideJobSource } from '../workers/guideJob';
 
 export type GuideRefresh = '6h' | '12h' | 'daily';
-export type PlaylistRefresh = 'manual' | 'daily';
+export type PlaylistRefresh = 'manual' | 'daily' | 'startup';
 
 export const REFRESH_MS: Record<GuideRefresh, number> = { '6h': 6 * 3600_000, '12h': 12 * 3600_000, daily: 24 * 3600_000 };
 
@@ -38,9 +38,11 @@ export interface GuidePrefs {
   playlistRefresh: PlaylistRefresh;
   /** Add the free online guide (lib/onlineGuide.ts) when the playlist's own guide is missing or covers too little. */
   online: boolean;
+  /** Settings version (2 = playlists refresh daily by default). */
+  v?: number;
 }
 
-const DEFAULT_PREFS: GuidePrefs = { refresh: '12h', days: DEFAULT_DAYS, playlistRefresh: 'manual', online: true };
+const DEFAULT_PREFS: GuidePrefs = { refresh: '12h', days: DEFAULT_DAYS, playlistRefresh: 'daily', online: true, v: 2 };
 
 /** Guide preferences, saved in the guide's own database (workers/guideDb.ts). */
 export const useGuidePrefs = Object.assign(create<GuidePrefs>(() => ({ ...DEFAULT_PREFS })), { ready: Promise.resolve() });
@@ -51,12 +53,14 @@ useGuidePrefs.ready = (async () => {
       const merged = { ...DEFAULT_PREFS, ...stored };
       // The old "Manual" policy is gone: the guide is always online.
       if (!(merged.refresh in REFRESH_MS)) merged.refresh = DEFAULT_PREFS.refresh;
+      // Playlists now re-download once a day by default, so new movies and episodes show up on their own.
+      if (!stored.v) { merged.playlistRefresh = 'daily'; merged.v = 2; }
       useGuidePrefs.setState(merged);
     }
   } catch {
     return; // unreadable: run on defaults and never overwrite what's stored
   }
-  useGuidePrefs.subscribe((v) => void writeGuidePrefs({ refresh: v.refresh, days: v.days, playlistRefresh: v.playlistRefresh, online: v.online }).catch(() => undefined));
+  useGuidePrefs.subscribe((v) => void writeGuidePrefs({ refresh: v.refresh, days: v.days, playlistRefresh: v.playlistRefresh, online: v.online, v: v.v ?? 2 }).catch(() => undefined));
 })();
 
 export interface GuideState {
@@ -360,6 +364,7 @@ function fixRetiredGuides() {
 
 let lastAutoGuide = 0;
 let lastAutoPlaylists = 0;
+let refreshedThisLaunch = false;
 /** Tests: forget when the last automatic download ran. */
 export const resetAutoRefresh = () => { lastAutoGuide = 0; lastAutoPlaylists = 0; };
 
@@ -373,6 +378,14 @@ export function maybeAutoRefresh() {
   const app = useApp.getState();
   if (!app.hydrated) return;
   // Playlists: optional daily refresh.
+  // Or every time the app opens (once per launch, in the background; the saved copy shows meanwhile).
+  if (prefs.playlistRefresh === 'startup' && !app.loadingSources && !refreshedThisLaunch) {
+    refreshedThisLaunch = true;
+    if (app.playlists.some((p) => p.enabled && (p.kind === 'm3u-url' || p.kind === 'xtream'))) {
+      lastAutoPlaylists = Date.now();
+      void app.loadSources({ only: app.playlists.filter((p) => p.enabled && (p.kind === 'm3u-url' || p.kind === 'xtream')).map((p) => p.id) });
+    }
+  }
   if (prefs.playlistRefresh === 'daily' && !app.loadingSources) {
     const urls = app.playlists.filter((p) => p.enabled && (p.kind === 'm3u-url' || p.kind === 'xtream'));
     const oldest = Math.min(...urls.map((p) => p.lastLoaded ?? 0));

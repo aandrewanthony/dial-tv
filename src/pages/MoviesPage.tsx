@@ -1,6 +1,6 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
-  Bookmark, CalendarRange, Clapperboard, Clock3, Drama, FolderOpen, History, LayoutGrid, Megaphone, Search, Settings2, Sparkles, Tv, User, X, House, Play, Info, Languages, ArrowLeft,
+  Bookmark, CalendarRange, Clapperboard, Clock3, Drama, FolderOpen, History, LayoutGrid, Megaphone, Search, Settings2, Sparkles, Tv, User, X, House, Play, Info, Languages, ArrowLeft, Shuffle,
 } from 'lucide-react';
 import { useApp } from '../store/app';
 import { useTv, type VodProgress } from '../store/tv';
@@ -10,7 +10,7 @@ import { Poster } from '../components/tv/Poster';
 import { VirtualGrid } from '../components/tv/VirtualGrid';
 import { MovieDetails, ShowDetails, type DetailFilter } from '../components/tv/Details';
 import { VodPlayerView, playVod } from '../components/tv/VodPlayer';
-import { buildIndex, decadeOf, facets, type Facet, type MovieEntry } from '../components/tv/vodIndex';
+import { buildIndex, decadeOf, facets, preferredVersion, type Facet, type MovieEntry } from '../components/tv/vodIndex';
 import { GroupRail, type RailItem } from '../components/channels/GroupRail';
 import { MetaSettings, enrichLine } from '../components/tv/MetaSettings';
 import { Modal } from '../components/ui';
@@ -18,10 +18,12 @@ import { allImdbIds, getMeta, loadMeta, prioritize, setTargets, useVodMeta, type
 import { ensureImdb, isPopular, loadPopular, popOf, relevance, useImdb } from '../lib/imdb';
 import { inFilmography, loadFilmography, useFilmography } from '../lib/filmography';
 import { normGenres } from '../lib/vodMeta';
+import { sessionPick } from '../lib/shuffle';
+import { loadPeople, usePeople } from '../lib/people';
 
 /** Genres from the looked-up details, else from IMDb's popular list. */
-const genresOf = (m: VodMeta | undefined, title: string, year: number | undefined, kind: 'm' | 's') =>
-  m?.genres?.length ? m.genres : normGenres(popOf(title, year ?? m?.year, kind)?.genres ?? []);
+const genresOf = (m: VodMeta | undefined, title: string, year: number | undefined, kind: 'm' | 's', tt?: string) =>
+  m?.genres?.length ? m.genres : normGenres(popOf(title, year ?? m?.year, kind, tt)?.genres ?? []);
 
 type Tab = 'movies' | 'series';
 type Sort = 'popular' | 'recent' | 'az' | 'year' | 'rating';
@@ -79,11 +81,11 @@ function Library({ kind, initial }: { kind: Tab; initial?: string }) {
   // most-voted first, then the rest newest first — so posters and details fill in where it matters.
   useEffect(() => {
     void loadMeta();
-    const movieRank = (e: MovieEntry) => popOf(e.title, e.year, 'm')?.v ?? 0;
+    const movieRank = (e: MovieEntry) => popOf(e.title, e.year, 'm', e.imdb)?.v ?? 0;
     const showRank = (s: Show) => popOf(s.name, undefined, 's')?.v ?? 0;
     const shows = [...lib.shows].sort((a, b) => showRank(b) - showRank(a) || a.order - b.order);
     setTargets(
-      [...idx.movies].sort((a, b) => movieRank(b) - movieRank(a) || a.order - b.order).map((e) => ({ key: e.key, title: e.title, year: e.year })),
+      [...idx.movies].sort((a, b) => movieRank(b) - movieRank(a) || a.order - b.order).map((e) => ({ key: e.key, title: e.title, year: e.year, imdb: e.imdb })),
       shows.map((s) => ({ key: idx.showKeyOf(s), name: s.name })),
     );
   }, [lib, idx, imdbVersion]);
@@ -144,7 +146,7 @@ function Library({ kind, initial }: { kind: Tab; initial?: string }) {
     else if (railKind === 'mylist') out = idx.movies.filter((e) => e.versions.some((v) => favSet.has(v.id)));
     else out = railKind === 'all' ? idx.movies : idx.movies.filter((e) => metaMatches(getMeta(e.key), e.year, e.group, e.title, 'm'));
     const score = (e: MovieEntry) => getMeta(e.key)?.score ?? -1;
-    if (sort === 'popular') out = [...out].sort((a, b) => relevance(getMeta(b.key), b.title, b.year) - relevance(getMeta(a.key), a.title, a.year) || a.order - b.order);
+    if (sort === 'popular') out = [...out].sort((a, b) => relevance(getMeta(b.key), b.title, b.year, 'm', b.imdb) - relevance(getMeta(a.key), a.title, a.year, 'm', a.imdb) || a.order - b.order);
     else if (sort === 'az') out = [...out].sort((a, b) => collator.compare(a.title, b.title));
     else if (sort === 'year') out = [...out].sort((a, b) => (b.year ?? 0) - (a.year ?? 0) || a.order - b.order);
     else if (sort === 'rating') out = [...out].sort((a, b) => score(b) - score(a) || a.order - b.order);
@@ -223,6 +225,45 @@ function Library({ kind, initial }: { kind: Tab; initial?: string }) {
     );
   };
 
+  // "More like this": shared genres (and director), popular first.
+  const moreLikeMovie = (e: MovieEntry) => {
+    const m = getMeta(e.key);
+    const g = new Set(genresOf(m, e.title, e.year, 'm', e.imdb));
+    const d = new Set(m?.directors ?? []);
+    if (!g.size && !d.size) return [];
+    return idx.movies.filter((x) => x.key !== e.key).map((x) => {
+      const mx = getMeta(x.key);
+      const shared = genresOf(mx, x.title, x.year, 'm', x.imdb).filter((y) => g.has(y)).length;
+      const sameDir = (mx?.directors ?? []).some((y) => d.has(y)) ? 3 : 0;
+      return { x, sc: shared * 2 + sameDir, rel: relevance(mx, x.title, x.year, 'm', x.imdb) };
+    }).filter((o) => o.sc >= Math.min(4, g.size * 2) && o.rel >= 50).sort((a, b) => b.sc - a.sc || b.rel - a.rel).slice(0, 14).map((o) => o.x);
+  };
+  const moreLikeShow = (sh: Show) => {
+    const m = showMeta(sh);
+    const g = new Set(genresOf(m, sh.name, undefined, 's'));
+    if (!g.size) return [];
+    return lib.shows.filter((x) => x.key !== sh.key).map((x) => {
+      const mx = showMeta(x);
+      const shared = genresOf(mx, x.name, undefined, 's').filter((y) => g.has(y)).length;
+      return { x, sc: shared * 2 + (mx?.network && mx.network === m?.network ? 1 : 0), rel: relevance(mx, x.name, undefined, 's') };
+    }).filter((o) => o.sc >= Math.min(4, g.size * 2) && o.rel >= 50).sort((a, b) => b.sc - a.sc || b.rel - a.rel).slice(0, 14).map((o) => o.x);
+  };
+
+  // Shuffle (Plex-style): a random popular title from what's showing (or the whole library at Home).
+  const shuffle = () => {
+    const pick = <T,>(xs: T[]) => xs[Math.floor(Math.random() * xs.length)];
+    if (tab === 'movies') {
+      const pool = (atHome ? idx.movies.filter((e) => isPopular(getMeta(e.key), e.title, e.year, 'm', e.imdb)) : movies).slice(0, 400);
+      const e = pick(pool.length ? pool : idx.movies);
+      if (e) playVod(preferredVersion(e, progress).id);
+    } else {
+      const pool = (atHome ? lib.shows.filter((sh) => isPopular(showMeta(sh), sh.name, undefined, 's')) : shows).slice(0, 300);
+      const sh = pick(pool.length ? pool : lib.shows);
+      const ep = sh && pick(sh.episodes);
+      if (ep) playVod(ep.id);
+    }
+  };
+
   const LISTS: Record<string, string> = { all: tab === 'movies' ? 'All movies' : 'All shows', continue: 'Continue watching', recent: 'Recently added', mylist: 'My List' };
   const heading = query ? `“${q.trim()}”`
     : railKind === 'person' ? (tab === 'movies' ? `Directed by ${railValue}` : `On ${railValue}`)
@@ -231,6 +272,13 @@ function Library({ kind, initial }: { kind: Tab; initial?: string }) {
   const count = tab === 'movies' ? movies.length : shows.length;
   const sortable = !['continue', 'recent', 'home'].includes(railKind) || !!query;
   const atHome = !query && rail === 'home';
+  const personPage = !query && (railKind === 'actor' || (railKind === 'person' && tab === 'movies'));
+  // On a person's page, their titles of the other kind too (an actor's shows on the Movies tab, and so on).
+  const otherTitles = useMemo(() => {
+    if (!personPage) return [] as ReactNode[];
+    if (tab === 'movies') return lib.shows.filter((sh) => showMeta(sh)?.cast?.includes(railValue) || inFilmography(filmList, sh.name)).slice(0, 24).map((sh) => <div key={sh.key}>{showCard(sh)}</div>);
+    return idx.movies.filter((e) => getMeta(e.key)?.cast?.includes(railValue) || getMeta(e.key)?.directors?.includes(railValue) || inFilmography(filmList, e.title, e.year)).sort((a, b) => (b.year ?? 0) - (a.year ?? 0)).slice(0, 24).map((e) => <div key={e.key}>{movieCard(e)}</div>);
+  }, [personPage, tab, railValue, filmList, lib, idx, metaVersion]); // eslint-disable-line react-hooks/exhaustive-deps
   const filmsLoading = (railKind === 'actor' || (railKind === 'person' && tab === 'movies')) && films === 'loading';
 
   return (
@@ -239,8 +287,8 @@ function Library({ kind, initial }: { kind: Tab; initial?: string }) {
         {atHome ? <h2>{tab === 'movies' ? 'Movies' : 'Shows'}</h2> : (
           <div className="libCrumb">
             <button className="ghost" onClick={() => { setQ(''); pickRail('home'); }}><ArrowLeft /> {tab === 'movies' ? 'Movies' : 'Shows'}</button>
-            <h2>{heading}</h2>
-            <small>{filmsLoading ? 'Finding their titles…' : `${count.toLocaleString()} ${tab === 'movies' ? 'movie' : 'show'}${count === 1 ? '' : 's'}`}</small>
+            {!personPage && <h2>{heading}</h2>}
+            {!personPage && <small>{filmsLoading ? 'Finding their titles…' : `${count.toLocaleString()} ${tab === 'movies' ? 'movie' : 'show'}${count === 1 ? '' : 's'}`}</small>}
           </div>
         )}
         <div className="libTools">
@@ -258,9 +306,16 @@ function Library({ kind, initial }: { kind: Tab; initial?: string }) {
               <option value="rating">Rating</option>
             </select>
           )}
+          <button className="ghost" onClick={shuffle} title={tab === 'movies' ? 'Play a random popular movie' : 'Play a random episode of a popular show'}><Shuffle /> Shuffle</button>
           <button className="ghost" onClick={() => setBrowseOpen(true)}><LayoutGrid /> Browse</button>
         </div>
       </div>
+
+      {personPage && <PersonHeader name={railValue} role={railKind === 'person' ? 'Director' : 'Actor'} count={count + otherTitles.length} loading={filmsLoading} />}
+      {personPage && otherTitles.length > 0 && tab === 'series' && (
+        <section className="tvRowSection"><h3 className="tvRowTitle">Movies</h3><div className="tvRow libRow">{otherTitles}</div></section>
+      )}
+      {personPage && <h3 className="tvRowTitle personListTitle">{tab === 'movies' ? (railKind === 'person' ? 'Directed' : 'Movies') : 'Shows'}</h3>}
 
       {atHome && (
         <LibraryHome
@@ -286,6 +341,10 @@ function Library({ kind, initial }: { kind: Tab; initial?: string }) {
       {!atHome && tab === 'series' && (shows.length
         ? <VirtualGrid label="Shows" items={shows} getKey={(s) => s.key} render={showCard} onVisible={onVisibleShows} />
         : filmsLoading ? <p className="muted">Finding their titles…</p> : <EmptyList rail={railKind} building={status.shows.checked < status.shows.total} />)}
+
+      {personPage && otherTitles.length > 0 && tab === 'movies' && (
+        <section className="tvRowSection personOther"><h3 className="tvRowTitle">Shows</h3><div className="tvRow libRow">{otherTitles}</div></section>
+      )}
 
       {browseOpen && (
         <Modal title={tab === 'movies' ? 'Browse movies' : 'Browse shows'} onClose={() => setBrowseOpen(false)} wide>
@@ -320,9 +379,36 @@ function Library({ kind, initial }: { kind: Tab; initial?: string }) {
           </div>
         </Modal>
       )}
-      {openMovie && <MovieDetails entry={openMovie} onClose={() => setOpenMovie(null)} onFilter={onFilter} />}
-      {openShow && <ShowDetails show={openShow} metaKey={idx.showKeyOf(openShow)} onClose={() => setOpenShow(null)} onFilter={onFilter} />}
+      {openMovie && <MovieDetails key={openMovie.key} entry={openMovie} onClose={() => setOpenMovie(null)} onFilter={onFilter} similar={<MoreLike items={moreLikeMovie(openMovie)} render={(e) => movieCard(e)} />} />}
+      {openShow && <ShowDetails key={openShow.key} show={openShow} metaKey={idx.showKeyOf(openShow)} onClose={() => setOpenShow(null)} onFilter={onFilter} similar={<MoreLike items={moreLikeShow(openShow)} render={(sh) => showCard(sh)} />} />}
       {settingsOpen && <Modal title="Movie & series details" onClose={() => setSettingsOpen(false)} wide><MetaSettings /></Modal>}
+    </div>
+  );
+}
+
+/** A person's page header, like Plex: photo, name, what they're known for. */
+function MoreLike<T>({ items, render }: { items: T[]; render: (t: T) => ReactNode }) {
+  if (!items.length) return null;
+  return (
+    <section className="moreLike">
+      <h4>More like this</h4>
+      <div className="tvRow libRow">{items.map((t, i) => <div key={i}>{render(t)}</div>)}</div>
+    </section>
+  );
+}
+
+function PersonHeader({ name, role, count, loading }: { name: string; role: string; count: number; loading: boolean }) {
+  useEffect(() => { loadPeople([name]); }, [name]);
+  const p = usePeople((s) => s.byName[name]);
+  return (
+    <div className="personHead">
+      <span className="personPhoto">{p?.photo ? <img src={p.photo} alt="" referrerPolicy="no-referrer" /> : <b>{name.split(/\s+/).map((w) => w[0]).slice(0, 2).join('')}</b>}</span>
+      <div>
+        <small>{role}</small>
+        <h2>{name}</h2>
+        {p?.about && <p className="muted">{p.about.replace(/^./, (c) => c.toUpperCase())}{p.born && !p.about.includes(String(p.born)) ? ` · born ${p.born}` : ''}</p>}
+        <p className="muted small">{loading ? 'Finding their titles in your library…' : `${count} title${count === 1 ? '' : 's'} in your library`}</p>
+      </div>
     </div>
   );
 }
@@ -380,9 +466,9 @@ function LibraryHome({ tab, lib, progress, movies, shows, genres, people, showMe
   onOpenShow: (s: Show) => void;
 }) {
   const imdbVersion = useImdb((s) => s.version);
-  const relM = (e: MovieEntry) => relevance(getMeta(e.key), e.title, e.year);
+  const relM = (e: MovieEntry) => relevance(getMeta(e.key), e.title, e.year, 'm', e.imdb);
   const relS = (s: Show) => relevance(showMeta(s), s.name, undefined, 's');
-  const popM = (e: MovieEntry) => isPopular(getMeta(e.key), e.title, e.year);
+  const popM = (e: MovieEntry) => isPopular(getMeta(e.key), e.title, e.year, 'm', e.imdb);
   const popS = (s: Show) => isPopular(showMeta(s), s.name, undefined, 's');
   // Everything is here; lists lead with the most relevant (popular on IMDb) titles.
   const recentMovies = useMemo(() => [...movies].sort((a, b) => a.order - b.order), [movies]);
@@ -426,35 +512,38 @@ function LibraryHome({ tab, lib, progress, movies, shows, genres, people, showMe
   // Featured: the newest title that has artwork and a plot (falls back to the newest one).
   const featured = useMemo(() => {
     if (tab === 'movies') {
-      const e = [...(recommended as MovieEntry[]), ...freshMovies.slice(0, 60)].find((x) => { const m = getMeta(x.key); return (m?.backdrop || m?.poster) && m?.plot; }) ?? freshMovies[0] ?? popularMovies[0];
+      const e = [...sessionPick(popularMovies.filter((x) => { const m = getMeta(x.key); return (m?.backdrop || m?.poster) && m?.plot; }), (x) => x.key, 1, 40), ...(recommended as MovieEntry[]), ...freshMovies.slice(0, 60)].find((x) => { const m = getMeta(x.key); return (m?.backdrop || m?.poster) && m?.plot; }) ?? freshMovies[0] ?? popularMovies[0];
       return e ? { kind: 'movie' as const, e, m: getMeta(e.key) } : undefined;
     }
-    const s = [...(recommended as Show[]), ...freshShows.slice(0, 60)].find((x) => { const m = showMeta(x); return (m?.backdrop || m?.poster || x.logo) && m?.plot; }) ?? freshShows[0] ?? popularShows[0];
+    const s = [...sessionPick(popularShows.filter((x) => { const m = showMeta(x); return (m?.backdrop || m?.poster) && m?.plot; }), (x) => x.key, 1, 30), ...(recommended as Show[]), ...freshShows.slice(0, 60)].find((x) => { const m = showMeta(x); return (m?.backdrop || m?.poster || x.logo) && m?.plot; }) ?? freshShows[0] ?? popularShows[0];
     return s ? { kind: 'show' as const, s, m: showMeta(s) } : undefined;
-  }, [tab, freshMovies, freshShows, showMeta, recommended]);
+  }, [tab, freshMovies, freshShows, popularMovies, popularShows, showMeta, recommended]);
 
   const rows: { title: string; more: string; items: ReactNode[] }[] = [];
   const recTitle = hasHistory ? 'Recommended for you' : tab === 'movies' ? 'Popular movies' : 'Popular shows';
   if (tab === 'movies') {
     if (recommended.length >= 3) rows.push({ title: recTitle, more: 'all', items: (recommended as MovieEntry[]).map((e) => <div key={e.key}>{movieCard(e)}</div>) });
-    if (hasHistory) rows.push({ title: 'Popular movies', more: 'all', items: popularMovies.slice(0, ROW).map((e) => <div key={e.key}>{movieCard(e)}</div>) });
+    if (hasHistory) rows.push({ title: 'Popular movies', more: 'all', items: sessionPick(popularMovies, (e) => e.key, ROW, ROW * 4).map((e) => <div key={e.key}>{movieCard(e)}</div>) });
     rows.push({ title: 'Recently added', more: 'recent', items: freshMovies.slice(0, ROW).map((e) => <div key={e.key}>{movieCard(e)}</div>) });
+    const thisYear = new Date().getFullYear();
+    const fresh = popularMovies.filter((e) => (e.year ?? 0) >= thisYear - 1 && popM(e)).slice(0, ROW);
+    if (fresh.length >= 4) rows.push({ title: 'New releases', more: `decade:${Math.floor(thisYear / 10) * 10}s`, items: fresh.map((e) => <div key={e.key}>{movieCard(e)}</div>) });
     const top = popularMovies.filter((e) => { const m = getMeta(e.key); const r = m?.imdb ? useImdb.getState().ratings.get(m.imdb) : undefined; return !!r && r.r >= 7.3 && r.v >= 25000; }).sort((a, b) => (useImdb.getState().ratings.get(getMeta(b.key)!.imdb!)!.r) - (useImdb.getState().ratings.get(getMeta(a.key)!.imdb!)!.r)).slice(0, ROW);
     if (top.length >= 3) rows.push({ title: 'Top rated on IMDb', more: 'all', items: top.map((e) => <div key={e.key}>{movieCard(e)}</div>) });
     for (const [g] of genres.slice(0, 8)) {
-      const items = popularMovies.filter((e) => popM(e) && genresOf(getMeta(e.key), e.title, e.year, 'm').includes(g)).slice(0, ROW);
+      const items = sessionPick(popularMovies.filter((e) => popM(e) && genresOf(getMeta(e.key), e.title, e.year, 'm', e.imdb).includes(g)), (e) => e.key, ROW, ROW * 3);
       if (items.length >= 3) rows.push({ title: g, more: `genre:${g}`, items: items.map((e) => <div key={e.key}>{movieCard(e)}</div>) });
     }
   } else {
     if (recommended.length >= 3) rows.push({ title: recTitle, more: 'all', items: (recommended as Show[]).map((s) => <div key={s.key}>{showCard(s)}</div>) });
-    if (hasHistory) rows.push({ title: 'Popular shows', more: 'all', items: popularShows.slice(0, ROW).map((s) => <div key={s.key}>{showCard(s)}</div>) });
+    if (hasHistory) rows.push({ title: 'Popular shows', more: 'all', items: sessionPick(popularShows, (s) => s.key, ROW, ROW * 4).map((s) => <div key={s.key}>{showCard(s)}</div>) });
     rows.push({ title: 'Recently added', more: 'recent', items: freshShows.slice(0, ROW).map((s) => <div key={s.key}>{showCard(s)}</div>) });
     for (const [n] of people.slice(0, 4)) {
       const items = popularShows.filter((s) => showMeta(s)?.network === n).slice(0, ROW);
       if (items.length >= 3) rows.push({ title: `On ${n}`, more: `person:${n}`, items: items.map((s) => <div key={s.key}>{showCard(s)}</div>) });
     }
     for (const [g] of genres.slice(0, 6)) {
-      const items = popularShows.filter((s) => popS(s) && genresOf(showMeta(s), s.name, undefined, 's').includes(g)).slice(0, ROW);
+      const items = sessionPick(popularShows.filter((s) => popS(s) && genresOf(showMeta(s), s.name, undefined, 's').includes(g)), (s) => s.key, ROW, ROW * 3);
       if (items.length >= 3) rows.push({ title: g, more: `genre:${g}`, items: items.map((s) => <div key={s.key}>{showCard(s)}</div>) });
     }
   }

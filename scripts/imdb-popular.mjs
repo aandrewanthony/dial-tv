@@ -24,8 +24,9 @@ for await (const l of lines(basicsPath)) {
   const year = f[5] === '\\N' ? 0 : +f[5];
   const orig = f[3] !== f[2] ? f[3] : 0;
   const genres = f[8] === '\\N' ? '' : f[8];
-  // [title, year, votes, rating×10, id without "tt", genres, original title if different]
-  const row = [f[2], year, rv[1], rv[0], f[0].slice(2), genres];
+  const runtime = f[7] === '\\N' ? 0 : +f[7];
+  // [title, year, votes, rating×10, id without "tt", genres, runtime minutes, original title if different]
+  const row = [f[2], year, rv[1], rv[0], f[0].slice(2), genres, runtime];
   if (orig) row.push(orig);
   (type.startsWith('tv') && type !== 'tvMovie' ? out.s : out.m).push(row);
 }

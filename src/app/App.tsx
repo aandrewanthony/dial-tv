@@ -27,6 +27,7 @@ const SportsPage = lazy(() => import('../pages/SportsPage'));
 const FantasyPage = lazy(() => import('../pages/FantasyPage'));
 const BetsPage = lazy(() => import('../pages/BetsPage'));
 const MoviesPage = lazy(() => import('../pages/MoviesPage'));
+const LibraryPage = lazy(() => import('../pages/LibraryPage'));
 const ChannelsPage = lazy(() => import('../pages/ChannelsPage'));
 const TeamsPage = lazy(() => import('../pages/TeamsPage'));
 const MultiviewPage = lazy(() => import('../pages/MultiviewPage'));
@@ -42,6 +43,7 @@ const TABS: [Route, string][] = [
   ['guide', 'Guide'],
   ['movies', 'Movies'],
   ['shows', 'Shows'],
+  ['library', 'Library'],
 ];
 const SPORTS_TABS: [Route, string][] = [
   ['sportswatch', 'Watch'],
@@ -141,6 +143,7 @@ export default function App() {
             {route === 'bets' && <BetsPage />}
             {route === 'movies' && <MoviesPage key="movies" kind="movies" />}
             {route === 'shows' && <MoviesPage key="shows" kind="series" />}
+            {route === 'library' && <LibraryPage />}
             {route === 'recordings' && <RecordingsPage />}
             {route === 'channels' && <ChannelsPage />}
             {route === 'teams' && <TeamsPage />}

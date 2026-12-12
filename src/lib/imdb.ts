@@ -98,9 +98,10 @@ async function download(ids: Set<string>) {
 // Every movie / series with a few thousand IMDb votes. Library titles are matched to it by name and
 // year, so every title has a popularity right away — no one-by-one lookups needed.
 
-export interface Pop { v: number; r: number; tt: string; genres: string[] }
-type Row = [string, number, number, number, string, string, string?];
+export interface Pop { v: number; r: number; tt: string; genres: string[]; runtime?: number }
+type Row = [string, number, number, number, string, string, number, string?];
 const pop: { m: Map<string, Row[]>; s: Map<string, Row[]> } = { m: new Map(), s: new Map() };
+const popId = new Map<string, Row>();
 let popLoaded = false;
 
 /** Title key for matching: lowercase, no accents / punctuation / leading article. */
@@ -113,7 +114,8 @@ export function loadPopular() {
   void import('../data/imdbPopular.js').then(({ default: data }) => {
     for (const k of ['m', 's'] as const) {
       for (const row of data[k]) {
-        for (const name of [row[0], row[6]]) {
+        popId.set(`tt${row[4]}`, row);
+        for (const name of [row[0], row[7]]) {
           if (!name) continue;
           const key = normTitle(name);
           const list = pop[k].get(key);
@@ -128,7 +130,15 @@ export function loadPopular() {
 
 const popCache = new Map<string, Pop | null>();
 /** The IMDb popular-list entry for a library title (by name, and year when known). */
-export function popOf(title: string, year: number | undefined, kind: 'm' | 's'): Pop | undefined {
+/** By IMDb id (the playlist's tvg-id "tt0378194"): exact, no name guessing. */
+export function popById(tt: string | undefined): Pop | undefined {
+  const row = tt && /^tt\d+$/.test(tt) ? popId.get(tt) : undefined;
+  return row ? { v: row[2], r: row[3] / 10, tt: `tt${row[4]}`, genres: row[5] ? row[5].split(',') : [], runtime: row[6] || undefined } : undefined;
+}
+
+export function popOf(title: string, year: number | undefined, kind: 'm' | 's', tt?: string): Pop | undefined {
+  const byId = popById(tt);
+  if (byId) return byId;
   const ck = `${kind}|${title}|${year ?? ''}`;
   const hit = popCache.get(ck);
   if (hit !== undefined) return hit ?? undefined;
@@ -138,7 +148,7 @@ export function popOf(title: string, year: number | undefined, kind: 'm' | 's'):
     // Same name, closest year (within a year); no year known → the most popular one.
     row = year ? list.find((r) => !r[1] || Math.abs(r[1] - year) <= 1) : list[0];
   }
-  const out = row ? { v: row[2], r: row[3] / 10, tt: `tt${row[4]}`, genres: row[5] ? row[5].split(',') : [] } : null;
+  const out = row ? { v: row[2], r: row[3] / 10, tt: `tt${row[4]}`, genres: row[5] ? row[5].split(',') : [], runtime: row[6] || undefined } : null;
   if (popLoaded) popCache.set(ck, out);
   return out ?? undefined;
 }
@@ -147,8 +157,8 @@ export function popOf(title: string, year: number | undefined, kind: 'm' | 's'):
  * Relevance for ranking: IMDb votes (log scale) + rating, from the built-in popular list or the
  * downloaded ratings; titles not on IMDb's popular list always rank below those that are.
  */
-export function relevance(m: VodMeta | undefined, title = '', year?: number, kind: 'm' | 's' = 'm'): number {
-  const p = title ? popOf(title, year ?? m?.year, kind) : undefined;
+export function relevance(m: VodMeta | undefined, title = '', year?: number, kind: 'm' | 's' = 'm', tt?: string): number {
+  const p = title || tt ? popOf(title, year ?? m?.year, kind, tt) : undefined;
   const ir = p ?? imdbRating(m?.imdb);
   let base: number;
   if (ir && ir.v > 0) base = 20 + Math.log10(ir.v + 1) * 10 + ir.r;
@@ -159,8 +169,8 @@ export function relevance(m: VodMeta | undefined, title = '', year?: number, kin
 }
 
 /** On IMDb's popular list (a few thousand votes or more). */
-export const isPopular = (m: VodMeta | undefined, title = '', year?: number, kind: 'm' | 's' = 'm') =>
-  !!(title && popOf(title, year ?? m?.year, kind)) || (imdbRating(m?.imdb)?.v ?? 0) >= 4000;
+export const isPopular = (m: VodMeta | undefined, title = '', year?: number, kind: 'm' | 's' = 'm', tt?: string) =>
+  !!((title || tt) && popOf(title, year ?? m?.year, kind, tt)) || (imdbRating(m?.imdb)?.v ?? 0) >= 4000;
 
 /** Non-English original language, or a title written in a non-Latin script (Cyrillic, Arabic, CJK, Hindi…). */
 export function isForeign(m: VodMeta | undefined, title = ''): boolean {

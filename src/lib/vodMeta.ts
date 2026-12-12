@@ -22,7 +22,7 @@ export interface VodMeta {
   ok: 0 | 1;
   /** Last lookup, epoch ms. */
   at: number;
-  /** Sources tried: t = TMDB, w = Wikidata, p = Wikipedia, i = iTunes, v = TVmaze. */
+  /** Sources tried: c = Cinemeta, t = TMDB, w = Wikidata, p = Wikipedia, i = iTunes, v = TVmaze. */
   tried: string;
   title?: string;
   year?: number;
@@ -61,7 +61,7 @@ export function isMainstream(m: VodMeta | undefined): boolean {
   return !!m.wp && !!m.directors?.length && (m.cast?.length ?? 0) >= 4;
 }
 
-export interface MovieTarget { key: string; title: string; year?: number }
+export interface MovieTarget { key: string; title: string; year?: number; /** IMDb id from the playlist (tvg-id), for exact matching. */ imdb?: string }
 export interface ShowTarget { key: string; name: string }
 
 export const movieMetaKey = (title: string, year?: number) => `m|${matchKey(title)}|${year ?? ''}`;
@@ -316,8 +316,8 @@ function refreshStatus() {
     status: {
       ...st.status,
       source: tmdbKey ? 'tmdb' : 'free',
-      movies: count(movies, tmdbKey ? 't' : 'wi'),
-      shows: count(shows, 'v'),
+      movies: count(movies, tmdbKey ? 'ct' : 'cwi'),
+      shows: count(shows, 'cv'),
     },
   }));
 }
@@ -371,6 +371,55 @@ async function lookupShow(t: ShowTarget) {
   if (m && !m.tried.includes('U')) m.tried += 'U'; // asked with popularity + language
 }
 
+// ---------- Cinemeta (Stremio's free catalog: IMDb ids, posters, backdrops, cast, director, plot) ----------
+// Keyless and CORS-open. Exact by IMDb id (the playlist's tvg-id); otherwise its search, matched on
+// title + year. The best source here, so its fields overwrite the others.
+const CM = 'https://v3-cinemeta.strem.io';
+export function fromCinemeta(j: J | null): Partial<VodMeta> | null {
+  const m = j?.meta as J | undefined;
+  if (!m || !s(m.name)) return null;
+  const rt = parseInt(String(m.runtime ?? ''), 10);
+  const yr = parseInt(String(m.year ?? m.releaseInfo ?? ''), 10);
+  const score = parseFloat(String(m.imdbRating ?? ''));
+  return {
+    title: s(m.name),
+    year: Number.isFinite(yr) ? yr : undefined,
+    genres: normGenres(arr(m.genres ?? m.genre).map(String)),
+    directors: arr(m.director).map(String).slice(0, 3),
+    cast: arr(m.cast).map(String).slice(0, 15),
+    plot: s(m.description),
+    score: Number.isFinite(score) && score > 0 ? score : undefined,
+    runtime: Number.isFinite(rt) && rt > 0 ? rt : undefined,
+    poster: img(s(m.poster)?.replace('/poster/small/', '/poster/medium/')),
+    backdrop: img(s(m.background)),
+    imdb: s(m.imdb_id) ?? (/^tt\d+$/.test(String(m.id)) ? String(m.id) : undefined),
+  };
+}
+
+async function cinemetaFind(type: 'movie' | 'series', name: string, year?: number): Promise<string | undefined> {
+  const j = await getJson(`${CM}/catalog/${type}/top/search=${encodeURIComponent(name)}.json`);
+  const hit = arr(j?.metas).find((x) => titlesMatch(s(x.name) ?? '', name) && yearOk(year, parseInt(String(x.releaseInfo ?? x.year ?? ''), 10) || undefined));
+  const id = s(hit?.imdb_id) ?? s(hit?.id);
+  return id && /^tt\d+$/.test(id) ? id : undefined;
+}
+
+function saveExact(key: string, found: Partial<VodMeta> | null) {
+  const prev = metas.get(key);
+  // An earlier name-based match that was a different film: start over with this one.
+  if (found && prev?.ok && prev.imdb && found.imdb && prev.imdb !== found.imdb) metas.set(key, { ok: 0, at: 0, tried: prev.tried });
+  save(key, 'c', found, true);
+}
+
+async function lookupCinemeta(t: MovieTarget) {
+  const id = t.imdb ?? (await cinemetaFind('movie', t.title, t.year));
+  saveExact(t.key, id ? fromCinemeta(await getJson(`${CM}/meta/movie/${id}.json`)) : null);
+}
+
+async function lookupCinemetaShow(t: ShowTarget) {
+  const id = await cinemetaFind('series', t.name);
+  saveExact(t.key, id ? fromCinemeta(await getJson(`${CM}/meta/series/${id}.json`)) : null);
+}
+
 async function lookupItunes(t: MovieTarget) {
   // media=movie / entity=movie currently return nothing; media=all still lists feature films.
   const j = await getJson(`https://itunes.apple.com/search?${new URLSearchParams({ term: t.title, media: 'all', limit: '50', country: 'US' })}`);
@@ -416,7 +465,9 @@ export function parseWikidata(j: J | null): Map<string, WdFilm> {
 /** The Wikidata film for a target: label variant + year within one (closest year, then most cast). */
 export function pickWikidata(t: MovieTarget, films: Map<string, WdFilm>): Partial<VodMeta> | null {
   const labels = new Set(labelVariants(t.title));
-  const cands = [...films.values()].filter((f) => labels.has(f.label) && (t.year ? [...f.years].some((y) => Math.abs(y - t.year!) <= 1) : true));
+  // The playlist's IMDb id decides when there is one; otherwise English label + year.
+  const byId = t.imdb ? [...films.values()].filter((f) => f.i === t.imdb) : [];
+  const cands = byId.length ? byId : [...films.values()].filter((f) => labels.has(f.label) && (t.year ? [...f.years].some((y) => Math.abs(y - t.year!) <= 1) : true));
   if (!cands.length || (!t.year && cands.length > 1)) return null;
   const dist = (f: WdFilm) => (t.year ? Math.min(...[...f.years].map((y) => Math.abs(y - t.year!))) : 0);
   cands.sort((a, b) => dist(a) - dist(b) || b.c.length - a.c.length);
@@ -424,7 +475,7 @@ export function pickWikidata(t: MovieTarget, films: Map<string, WdFilm>): Partia
   const cast = [...new Map(f.c.map(([nm, sl]) => [nm, sl])).entries()].sort((a, b) => b[1] - a[1]).map(([nm]) => nm);
   return {
     title: f.label,
-    year: t.year && f.years.has(t.year) ? t.year : Math.min(...f.years),
+    year: t.year && f.years.has(t.year) ? t.year : f.years.size ? Math.min(...f.years) : t.year,
     directors: uniq(f.d).slice(0, 3),
     cast: cast.slice(0, 15),
     genres: normGenres(f.g),
@@ -572,6 +623,17 @@ function start() {
     await loadMeta();
     tmdbKey = (await getSecret(TMDB_SECRET).catch(() => null))?.trim() || null;
     refreshStatus();
+    // Cinemeta: the main source for movies and shows (about 3 requests / s).
+    void loop('Cinemeta', 350, async () => {
+      const [k] = pick('m', 'c', 1);
+      const t = k && movieByKey.get(k);
+      if (t) { await lookupCinemeta(t); return true; }
+      const [ks] = pick('s', 'c', 1);
+      const ts = ks && showByKey.get(ks);
+      if (!ts) return false;
+      await lookupCinemetaShow(ts);
+      return true;
+    });
     // TVmaze allows 20 calls / 10 s; we use under 2 / s.
     void loop('TVmaze', 700, async () => {
       const [k] = pick('s', 'v', 1);

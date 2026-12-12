@@ -15,6 +15,7 @@ import { buildIndex } from '../components/tv/vodIndex';
 import { Poster } from '../components/tv/Poster';
 import { getMeta } from '../lib/vodMeta';
 import { loadPopular, popOf, useImdb } from '../lib/imdb';
+import { sessionPick } from '../lib/shuffle';
 
 /** Big networks people tune to first — used to pick the "On now" row after your favorites. */
 const BIG = /^(espn|abc|nbc|cbs|fox|cnn|msnbc|fox news|cnbc|hbo|amc|tnt|tbs|usa|fx|bravo|hgtv|food|discovery|history|comedy central|nickelodeon|disney|cartoon|showtime|starz|cinemax|a&e|tlc|syfy|paramount|ifc|bet|mtv|vh1|travel|nat ?geo|national geographic|freeform|lifetime|hallmark|pbs|tcm|e!)\b/i;
@@ -63,8 +64,8 @@ export default function TvHomePage() {
   useEffect(() => loadPopular(), []);
   const lib = useMemo(() => buildLibrary(channels), [channels]);
   const idx = useMemo(() => buildIndex(lib), [lib]);
-  const popMovies = useMemo(() => idx.movies.map((e) => ({ e, v: popOf(e.title, e.year, 'm')?.v ?? 0 })).filter((x) => x.v).sort((a, b) => b.v - a.v).slice(0, 18).map((x) => x.e), [idx, imdbVersion]); // eslint-disable-line react-hooks/exhaustive-deps
-  const popShows = useMemo(() => lib.shows.map((s) => ({ s, v: popOf(s.name, undefined, 's')?.v ?? 0 })).filter((x) => x.v).sort((a, b) => b.v - a.v).slice(0, 18).map((x) => x.s), [lib, imdbVersion]); // eslint-disable-line react-hooks/exhaustive-deps
+  const popMovies = useMemo(() => idx.movies.map((e) => ({ e, v: popOf(e.title, e.year, 'm', e.imdb)?.v ?? 0 })).filter((x) => x.v).sort((a, b) => b.v - a.v).map((x) => x.e), [idx, imdbVersion]); // eslint-disable-line react-hooks/exhaustive-deps
+  const popShows = useMemo(() => lib.shows.map((s) => ({ s, v: popOf(s.name, undefined, 's')?.v ?? 0 })).filter((x) => x.v).sort((a, b) => b.v - a.v).map((x) => x.s), [lib, imdbVersion]); // eslint-disable-line react-hooks/exhaustive-deps
   const openCategory = (name: string) => { setChannelPrefs({ railGroup: `cat:${name}` }); navigate('watch'); };
 
   if (!live.length) {
@@ -117,7 +118,7 @@ export default function TvHomePage() {
         <section className="homeRow">
           <div className="homeRowHead"><h3>Popular movies</h3><button className="link" onClick={() => navigate('movies')}>See all</button></div>
           <div className="rowScroll">
-            {popMovies.map((e) => (
+            {sessionPick(popMovies, (e) => e.key, 18, 80).map((e) => (
               <button key={e.key} className="tvCard" onClick={() => navigate('movies', `browse:open:${e.key}`)}>
                 <Poster src={e.logo ?? getMeta(e.key)?.poster} title={e.title} />
                 <b>{e.title}</b><small>{e.year ?? ''}</small>
@@ -131,7 +132,7 @@ export default function TvHomePage() {
         <section className="homeRow">
           <div className="homeRowHead"><h3>Popular shows</h3><button className="link" onClick={() => navigate('shows')}>See all</button></div>
           <div className="rowScroll">
-            {popShows.map((sh) => (
+            {sessionPick(popShows, (sh) => sh.key, 18, 60).map((sh) => (
               <button key={sh.key} className="tvCard" onClick={() => navigate('shows', `browse:open:${sh.key}`)}>
                 <Poster src={sh.logo ?? getMeta(idx.showKeyOf(sh))?.poster} title={sh.name} kind="series" />
                 <b>{sh.name}</b><small>{sh.seasons.length} season{sh.seasons.length === 1 ? '' : 's'}</small>

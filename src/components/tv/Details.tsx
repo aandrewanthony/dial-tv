@@ -1,9 +1,11 @@
-import { useMemo, useState } from 'react';
-import { BookmarkPlus, BookmarkCheck, Check, Eye, EyeOff, Heart, Play, RotateCcw, Star } from 'lucide-react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { BookmarkPlus, BookmarkCheck, Check, Eye, EyeOff, Film, Heart, Play, RotateCcw, Star } from 'lucide-react';
 import type { Channel } from '../../types';
 import { Modal } from '../ui';
 import { markWatched, toggleIn, useTv, type VodProgress } from '../../store/tv';
-import { getMeta, useVodMeta, type VodMeta } from '../../lib/vodMeta';
+import { getMeta, prioritize, useVodMeta, type VodMeta } from '../../lib/vodMeta';
+import { loadPeople, usePeople } from '../../lib/people';
+import { isBadVersion } from '../../lib/badVersions';
 import { imdbUrl, useImdb } from '../../lib/imdb';
 import { episodeName, epLabel, type Show } from './library';
 import { preferredVersion, versionLabel, type MovieEntry } from './vodIndex';
@@ -28,6 +30,7 @@ function MetaBlock({ meta, kind, onFilter, extra }: { meta?: VodMeta; kind: 'mov
   ) : <span key={f.value}>{f.value}</span>);
   const line = [...(extra ?? []), runtime(meta?.runtime), meta?.rated].filter(Boolean);
   const people = kind === 'movie' ? meta?.directors : meta?.network ? [meta.network] : [];
+  void people;
   return (
     <>
       <p className="tvDetailsMeta">
@@ -40,21 +43,45 @@ function MetaBlock({ meta, kind, onFilter, extra }: { meta?: VodMeta; kind: 'mov
       </p>
       {!!meta?.genres?.length && <div className="tvGenres">{meta.genres.map((g) => (onFilter ? <button key={g} className="tvGenre" onClick={() => onFilter({ kind: 'genre', value: g })}>{g}</button> : <span key={g} className="tvGenre">{g}</span>))}</div>}
       {meta?.plot && <p className="tvPlot">{meta.plot}</p>}
-      {!!people?.length && (
-        <p className="tvCredits"><span>{kind === 'movie' ? (people.length > 1 ? 'Directors' : 'Director') : 'Network'}</span>
-          {people.map((p, i) => <span key={p}>{i > 0 && ', '}{link({ kind: 'person', value: p })}</span>)}
-        </p>
+      {kind === 'series' && !!people?.length && (
+        <p className="tvCredits"><span>Network</span>{people.map((p, i) => <span key={p}>{i > 0 && ', '}{link({ kind: 'person', value: p })}</span>)}</p>
       )}
-      {!!meta?.cast?.length && (
-        <p className="tvCredits"><span>Cast</span>
-          {meta.cast.slice(0, 12).map((p, i) => <span key={p}>{i > 0 && ', '}{link({ kind: 'actor', value: p })}</span>)}
-        </p>
-      )}
+      <CastRow directors={kind === 'movie' ? meta?.directors ?? [] : []} cast={meta?.cast ?? []} onFilter={onFilter} />
       {!meta && <p className="small muted">Looking up details…</p>}
       {meta && !meta.ok && <p className="small muted">No details found for this title.</p>}
     </>
   );
 }
+
+/** Cast & crew with photos, like Plex: director(s) first, then the top-billed actors. */
+function CastRow({ directors, cast, onFilter }: { directors: string[]; cast: string[]; onFilter?: (f: DetailFilter) => void }) {
+  const list = useMemo(() => [
+    ...directors.slice(0, 2).map((name) => ({ name, role: 'Director', kind: 'person' as const })),
+    ...cast.slice(0, 10).map((name) => ({ name, role: '', kind: 'actor' as const })),
+  ], [directors, cast]);
+  useEffect(() => { loadPeople(list.map((x) => x.name)); }, [list]);
+  const people = usePeople((s) => s.byName);
+  if (!list.length) return null;
+  return (
+    <div className="castRow">
+      <h4>Cast &amp; crew</h4>
+      <div className="castScroll">
+        {list.map((x) => {
+          const ph = people[x.name]?.photo;
+          return (
+            <button key={x.kind + x.name} className="castCard" disabled={!onFilter} onClick={() => onFilter?.({ kind: x.kind, value: x.name })} title={`See everything with ${x.name}`}>
+              <span className="castPhoto">{ph ? <img src={ph} alt="" loading="lazy" referrerPolicy="no-referrer" /> : <b>{x.name.split(/\s+/).map((w) => w[0]).slice(0, 2).join('')}</b>}</span>
+              <b>{x.name}</b>
+              {x.role && <small>{x.role}</small>}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+const trailerUrl = (title: string, year?: number) => `https://www.youtube.com/results?search_query=${encodeURIComponent(`${title} ${year ?? ''} official trailer`)}`;
 
 function Hero({ meta, poster, title, kind, sub }: { meta?: VodMeta; poster?: string; title: string; kind: 'movie' | 'series'; sub?: string }) {
   const bg = meta?.backdrop ?? poster;
@@ -66,7 +93,8 @@ function Hero({ meta, poster, title, kind, sub }: { meta?: VodMeta; poster?: str
   );
 }
 
-export function MovieDetails({ entry, onClose, onFilter }: { entry: MovieEntry; onClose: () => void; onFilter?: (f: DetailFilter) => void }) {
+export function MovieDetails({ entry, onClose, onFilter, similar }: { entry: MovieEntry; onClose: () => void; onFilter?: (f: DetailFilter) => void; similar?: ReactNode }) {
+  useEffect(() => prioritize([entry.key]), [entry.key]);
   const progress = useTv((s) => s.progress);
   const [picked, setPicked] = useState<Channel>(() => preferredVersion(entry, progress));
   const item = entry.versions.includes(picked) ? picked : entry.versions[0];
@@ -91,7 +119,7 @@ export function MovieDetails({ entry, onClose, onFilter }: { entry: MovieEntry; 
           {entry.versions.length > 1 && (
             <div className="chips tvVersions" role="radiogroup" aria-label="Version">
               {entry.versions.map((v) => (
-                <button key={v.id} role="radio" aria-checked={v === item} className={v === item ? 'on' : ''} onClick={() => setPicked(v)}>{versionLabel(v)}</button>
+                <button key={v.id} role="radio" aria-checked={v === item} className={v === item ? 'on' : ''} onClick={() => setPicked(v)} title={isBadVersion(v.id) ? 'This copy is a different movie' : undefined}>{versionLabel(v)}{isBadVersion(v.id) ? ' · wrong file' : ''}</button>
               ))}
             </div>
           )}
@@ -100,14 +128,16 @@ export function MovieDetails({ entry, onClose, onFilter }: { entry: MovieEntry; 
           <div className="row">
             <button className="primary" autoFocus onClick={() => playVod(item.id)}><Play /> {canResume ? `Resume ${fmtDur(p.pos)}` : 'Play'}</button>
             {canResume && <button onClick={() => playVod(item.id, { startOver: true })}><RotateCcw /> Start over</button>}
+            <a className="btnLike ghostLink" href={trailerUrl(entry.title, entry.year ?? meta?.year)} target="_blank" rel="noreferrer"><Film /> Trailer</a>
           </div>
           <div className="row">
             <button onClick={() => toggle('favorites', fav)}><Heart fill={fav ? 'currentColor' : 'none'} /> {fav ? 'Favorite' : 'Add to favorites'}</button>
-            <button onClick={() => toggle('watchlist', wl)}>{wl ? <BookmarkCheck /> : <BookmarkPlus />} {wl ? 'On watchlist' : 'Watchlist'}</button>
+            <button onClick={() => toggle('watchlist', wl)}>{wl ? <BookmarkCheck /> : <BookmarkPlus />} {wl ? 'In Library' : 'Save'}</button>
             <button onClick={() => markWatched(item.id, !p?.watched)}>{p?.watched ? <EyeOff /> : <Eye />} {p?.watched ? 'Mark unwatched' : 'Mark watched'}</button>
           </div>
         </div>
       </div>
+      {similar}
     </Modal>
   );
 }
@@ -126,7 +156,8 @@ export function upNextEpisode(show: Show, progress: Record<string, VodProgress>)
   return show.episodes[lastWatched + 1] ?? show.episodes[0];
 }
 
-export function ShowDetails({ show, metaKey, onClose, onFilter }: { show: Show; metaKey: string; onClose: () => void; onFilter?: (f: DetailFilter) => void }) {
+export function ShowDetails({ show, metaKey, onClose, onFilter, similar }: { show: Show; metaKey: string; onClose: () => void; onFilter?: (f: DetailFilter) => void; similar?: ReactNode }) {
+  useEffect(() => prioritize([metaKey]), [metaKey]);
   const progress = useTv((s) => s.progress);
   const fav = useTv((s) => s.favorites.includes(show.key));
   const wl = useTv((s) => s.watchlist.includes(show.key));
@@ -150,7 +181,8 @@ export function ShowDetails({ show, metaKey, onClose, onFilter }: { show: Show; 
               </button>
             )}
             <button onClick={() => toggleIn('favorites', show.key)}><Heart fill={fav ? 'currentColor' : 'none'} /> {fav ? 'Favorite' : 'Add to favorites'}</button>
-            <button onClick={() => toggleIn('watchlist', show.key)}>{wl ? <BookmarkCheck /> : <BookmarkPlus />} {wl ? 'On watchlist' : 'Watchlist'}</button>
+            <button onClick={() => toggleIn('watchlist', show.key)}>{wl ? <BookmarkCheck /> : <BookmarkPlus />} {wl ? 'In Library' : 'Save'}</button>
+            <a className="btnLike ghostLink" href={trailerUrl(show.name, meta?.year)} target="_blank" rel="noreferrer"><Film /> Trailer</a>
           </div>
           <div className="chips tvSeasons" role="tablist" aria-label="Seasons">
             {show.seasons.map((s) => (
@@ -176,6 +208,7 @@ export function ShowDetails({ show, metaKey, onClose, onFilter }: { show: Show; 
           </div>
         </div>
       </div>
+      {similar}
     </Modal>
   );
 }

@@ -1,6 +1,7 @@
 import type { Channel } from '../../types';
 import { getMeta, movieMetaKey, normGenres, showMetaKey, type VodMeta } from '../../lib/vodMeta';
 import { notable, popOf } from '../../lib/imdb';
+import { isBadVersion } from '../../lib/badVersions';
 import { cleanName, type Library, type Show } from './library';
 
 /**
@@ -17,6 +18,8 @@ export interface MovieEntry {
   logo?: string;
   /** Playlist position of the first version (lower = newer in most playlists). */
   order: number;
+  /** IMDb id from the playlist (tvg-id "tt…"), when it has one. */
+  imdb?: string;
 }
 
 export interface VodIndex {
@@ -39,9 +42,11 @@ const rank = (c: Channel) => RES_RANK[/\b(2160p|1080p|720p)\b/i.exec(c.name)?.[1
 
 /** The version to play: one in progress, else 1080p, 2160p, 720p, else the first listed. */
 export function preferredVersion(e: MovieEntry, progress: Record<string, { at: number; pos: number; watched?: boolean }>): Channel {
-  const started = e.versions.filter((v) => progress[v.id] && !progress[v.id].watched && progress[v.id].pos >= 30).sort((a, b) => progress[b.id].at - progress[a.id].at);
+  const started = e.versions.filter((v) => !isBadVersion(v.id) && progress[v.id] && !progress[v.id].watched && progress[v.id].pos >= 30).sort((a, b) => progress[b.id].at - progress[a.id].at);
   if (started[0]) return started[0];
-  return [...e.versions].sort((a, b) => rank(a) - rank(b))[0];
+  // Skip copies already found to be a different film.
+  const good = e.versions.filter((v) => !isBadVersion(v.id));
+  return [...(good.length ? good : e.versions)].sort((a, b) => rank(a) - rank(b))[0];
 }
 
 const cache = new WeakMap<Library, VodIndex>();
@@ -57,6 +62,7 @@ export function buildIndex(lib: Library): VodIndex {
     if (!e) movieByKey.set(key, (e = { key, title, year, versions: [], group: m.group, logo: m.logo, order: lib.order.get(m.id) ?? 0 }));
     e.versions.push(m);
     if (!e.logo && m.logo) e.logo = m.logo;
+    if (!e.imdb && m.tvgId && /^tt\d+$/i.test(m.tvgId)) e.imdb = m.tvgId.toLowerCase();
     entryOf.set(m.id, e);
   }
   const showKeys = new WeakMap<Show, string>();

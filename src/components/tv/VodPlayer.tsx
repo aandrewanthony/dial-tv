@@ -5,7 +5,11 @@ import { useApp } from '../../store/app';
 import { markWatched, resumeAt, saveProgress, useTv } from '../../store/tv';
 import { navigate, replaceRoute } from '../../app/router';
 import { LockedScreen, useLockedOut } from '../ui';
-import { buildLibrary, episodeName, epLabel, nextEpisode, titleOf } from './library';
+import { buildLibrary, cleanName, episodeName, epLabel, nextEpisode, titleOf } from './library';
+import { buildIndex, preferredVersion, versionLabel } from './vodIndex';
+import { getMeta, movieMetaKey } from '../../lib/vodMeta';
+import { loadPopular, popOf } from '../../lib/imdb';
+import { isBadVersion, markBadVersion, wrongLength } from '../../lib/badVersions';
 
 const COUNTDOWN = 10;
 
@@ -28,6 +32,34 @@ export function VodPlayerView({ id }: { id: string }) {
   const lockedOut = useLockedOut(id);
   const player = useRef<PlayerHandle>(null);
   const [count, setCount] = useState<number | null>(null);
+  const [wrongAll, setWrongAll] = useState(false);
+  useEffect(() => loadPopular(), []);
+  // Movies: the real runtime, to catch playlist copies that are a different film.
+  const checkRef = useRef<string | null>(null);
+  const expected = useMemo(() => {
+    if (item?.kind !== 'movie') return undefined;
+    const { title, year } = cleanName(item);
+    const tt = item.tvgId && /^tt\d+$/i.test(item.tvgId) ? item.tvgId.toLowerCase() : undefined;
+    return popOf(title, year, 'm', tt)?.runtime ?? getMeta(movieMetaKey(title, year))?.runtime;
+  }, [item]);
+  /** Mark this copy as the wrong film and play another copy (automatic on wrong length, or the button). */
+  const switchCopy = (why: string) => {
+    if (!item) return;
+    markBadVersion(id);
+    const entry = buildIndex(lib).entryOf.get(id);
+    const other = entry && preferredVersion(entry, useTv.getState().progress);
+    const alt = entry?.versions.find((v) => v.id === other?.id && !isBadVersion(v.id)) ?? entry?.versions.find((v) => !isBadVersion(v.id));
+    if (alt) {
+      useApp.getState().toast({ kind: 'info', title: 'Switched to another copy', body: `${why} Playing ${versionLabel(alt)} instead.` });
+      replaceRoute('movies', alt.id);
+    } else setWrongAll(true);
+  };
+  const onDuration = (d: number) => {
+    if (!item || item.kind !== 'movie' || !expected || checkRef.current === id || !(d > 0)) return;
+    checkRef.current = id;
+    if (wrongLength(d, expected)) switchCopy(`The ${versionLabel(item)} file is ${Math.round(d / 60)} min — this movie runs ${expected} min.`);
+  };
+  const otherCopies = item?.kind === 'movie' ? (buildIndex(lib).entryOf.get(id)?.versions.length ?? 1) > 1 : false;
 
   // Decided once per item (after the TV store has loaded), so progress saves don't re-seek.
   const startAt = useMemo(() => {
@@ -36,7 +68,7 @@ export function VodPlayerView({ id }: { id: string }) {
     return resume ? resumeAt(id) ?? 0 : 0;
   }, [id, tvReady]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  useEffect(() => setCount(null), [id]);
+  useEffect(() => { setCount(null); setWrongAll(false); }, [id]);
   useEffect(() => {
     if (count == null) return;
     if (count <= 0) {
@@ -84,7 +116,9 @@ export function VodPlayerView({ id }: { id: string }) {
         <button className="ghost" onClick={() => (history.length > 1 ? history.back() : navigate('movies'))}><ArrowLeft /> Back</button>
         <div className="tvVodTitle"><b>{title}</b><small>{item.year ? `${item.year} · ` : ''}{item.group}</small></div>
         {next && <button onClick={() => replaceRoute('movies', next.id)}><SkipForward /> Next: {epLabel(next)}</button>}
+        {item.kind === 'movie' && <button className="ghost" onClick={() => (otherCopies ? switchCopy(`Marked the ${versionLabel(item)} copy as the wrong movie.`) : (markBadVersion(id), setWrongAll(true)))} title="This isn't the right movie — try another copy">Wrong movie?</button>}
       </div>
+      {wrongAll && <div className="banner warn" role="alert">Every copy of this movie in your playlist looks like a different film (wrong length). Your provider has it mislabeled.</div>}
       <div className="screen tvVodScreen">
         {lockedOut ? <LockedScreen /> : startAt == null ? null : (
           <Player
@@ -93,7 +127,7 @@ export function VodPlayerView({ id }: { id: string }) {
             channel={item}
             vod
             startAt={startAt}
-            onProgress={(s: number, d: number) => saveProgress(id, s, d)}
+            onProgress={(s: number, d: number) => { saveProgress(id, s, d); onDuration(d); }}
             onEnded={() => {
               markWatched(id, true);
               if (next) setCount(COUNTDOWN);
