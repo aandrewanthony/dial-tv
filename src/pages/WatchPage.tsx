@@ -41,6 +41,8 @@ const BANNER_MS = 4000;
  * up/down (includes My Channels) · digits tune by number · plus the player keys.
  * The lineup is organized (lib/channelOrg.ts): duplicates merged, clean names, a group rail.
  */
+let openedThisLaunch = false;
+
 export default function WatchPage({ mode = 'tv' }: { mode?: 'tv' | 'sports' }) {
   const { live, full, groups, org, dead } = useOrganized();
   const channels = useApp((s) => s.channels);
@@ -130,10 +132,18 @@ export default function WatchPage({ mode = 'tv' }: { mode?: 'tv' | 'sports' }) {
     if (logical && logical !== currentId) useApp.setState({ currentId: logical, lastChannelId: logical });
   }, [currentId, org]);
 
+  const categories = useProviderCategories(live, org);
+  // Regular TV opens on USA Premium (or the provider's first non-sports premium / regular category).
+  const homeCat = useMemo(() => {
+    const regular = (n: string) => !/sport|nfl|nba|mlb|nhl|ncaa|espn|mls|golf|ppv|\bf1\b|b1g|big ten|flo|dazn|nascar|ufc|wwe|racing|soccer|futbol|league|plus/i.test(n);
+    return categories.find((c) => /usa?\W*premium/i.test(c.name))
+      ?? categories.find((c) => /premium/i.test(c.name) && regular(c.name.replace(/premium/i, '')))
+      ?? categories.find((c) => regular(c.name));
+  }, [categories]);
   const current = useMemo(
     () => list.find((c) => c.id === currentId) ?? full.find((c) => c.id === currentId),
     [list, full, currentId],
-  ) ?? list[0];
+  ) ?? (mode !== 'sports' && homeCat ? list.find((c) => c.id === homeCat.ids[0]) : undefined) ?? list[0];
   const personal = findPersonal(personalDefs, current?.id);
   const lockedOut = useLockedOut(current?.id);
   const ctx = useMemo(() => ({ programs, personal: personalDefs, durations }), [programs, personalDefs, durations]);
@@ -283,7 +293,6 @@ export default function WatchPage({ mode = 'tv' }: { mode?: 'tv' | 'sports' }) {
   }, [current, now, ctx, guideOpen, favList, phoneGame]);
   useRedZoneSwitch(current?.id, org, mode === 'sports');
 
-  const categories = useProviderCategories(live, org);
   const liveSportIds = useMemo(() => {
     const seen = new Set<string>();
     for (const sp of SPORTS) for (const id of sports.get(sp.key)?.live ?? []) seen.add(id);
@@ -326,11 +335,17 @@ export default function WatchPage({ mode = 'tv' }: { mode?: 'tv' | 'sports' }) {
         first = false;
       }
     } else {
-      categories.forEach((cat, i) => items.push({ key: `cat:${cat.name}`, label: cat.name, count: cat.ids.length, ...(i === 0 ? { section: 'CATEGORIES' } : {}) }));
+      [...categories].sort((a, b) => (b === homeCat ? 1 : 0) - (a === homeCat ? 1 : 0)).forEach((cat, i) => items.push({ key: `cat:${cat.name}`, label: cat.name, count: cat.ids.length, ...(i === 0 ? { section: 'CATEGORIES' } : {}) }));
     }
     return items;
-  }, [mode, list, favorites, recent, personalChannels, sports, dead, categories, liveSportIds, allSportIds, sportsTab]);
-  const defaultRail = mode === 'sports' ? (liveSportIds.length ? 'sport:live' : 'sport:any') : 'all';
+  }, [mode, list, favorites, recent, personalChannels, sports, dead, categories, homeCat, liveSportIds, allSportIds, sportsTab]);
+  const defaultRail = mode === 'sports' ? (liveSportIds.length ? 'sport:live' : 'sport:any') : homeCat ? `cat:${homeCat.name}` : 'all';
+  // Each app start, regular TV opens on the home category (your pick still holds until you quit).
+  useEffect(() => {
+    if (mode === 'sports' || openedThisLaunch || !homeCat) return;
+    openedThisLaunch = true;
+    setChannelPrefs({ railGroup: `cat:${homeCat.name}` });
+  }, [mode, homeCat]); // eslint-disable-line react-hooks/exhaustive-deps
   const rail = railItems.some((i) => i.key === railGroup && !i.fold && !i.dim) ? railGroup : defaultRail;
   const pickRail = (k: string) => {
     if (k === 'goto:sports') return navigate('sportswatch');
