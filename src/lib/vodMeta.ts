@@ -42,6 +42,19 @@ export interface VodMeta {
   imdb?: string;
   /** English Wikipedia article (from Wikidata): its intro becomes the plot, its image the poster. */
   wp?: string;
+  /**
+   * How well known the title is: Wikidata = number of Wikipedia languages with an article on it;
+   * TMDB = vote count / 50. ~20+ is a mainstream release (see isMainstream).
+   */
+  fame?: number;
+}
+
+/** Well-known, mainstream title (for Home, recommendations and the featured banner). */
+export function isMainstream(m: VodMeta | undefined): boolean {
+  if (!m?.ok) return false;
+  if (m.fame != null) return m.fame >= 18;
+  // Older lookups without a fame score: an English Wikipedia article with a director and a real cast.
+  return !!m.wp && !!m.directors?.length && (m.cast?.length ?? 0) >= 4;
 }
 
 export interface MovieTarget { key: string; title: string; year?: number }
@@ -128,6 +141,8 @@ export function fromTvmaze(name: string, j: J | null): Partial<VodMeta> | null {
     plot: plainText(s(j.summary)),
     poster: img(s(image?.original) ?? s(image?.medium)),
     score: n((j.rating as J | null)?.average),
+    // TVmaze "weight" (0–100) is its popularity rank: 60+ is a widely watched show.
+    fame: n(j.weight) != null ? Math.round(n(j.weight)! / 3) : undefined,
     runtime: n(j.averageRuntime) ?? n(j.runtime),
     imdb: s((j.externals as J | null)?.imdb),
   };
@@ -242,6 +257,8 @@ function needs(key: string, src: string) {
   const m = metas.get(key);
   if (!m) return true;
   if (!m.tried.includes(src)) return true;
+  // Films matched before the fame score existed: ask Wikidata once more (it also fills the score).
+  if (src === 'w' && m.ok && m.fame == null && !m.tried.includes('W')) return true;
   return !m.ok && Date.now() - m.at > RETRY_NO_MATCH;
 }
 
@@ -359,7 +376,7 @@ export function labelVariants(title: string): string[] {
 }
 const sparqlStr = (x: string) => `"${x.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, ' ')}"@en`;
 
-interface WdFilm { label: string; years: Set<number>; d: string[]; c: [string, number][]; g: string[]; r?: number; i?: string; wp?: string }
+interface WdFilm { label: string; years: Set<number>; d: string[]; c: [string, number][]; g: string[]; r?: number; i?: string; wp?: string; sl?: number }
 export function parseWikidata(j: J | null): Map<string, WdFilm> {
   const films = new Map<string, WdFilm>();
   for (const b of arr((j?.results as J | undefined)?.bindings)) {
@@ -378,6 +395,7 @@ export function parseWikidata(j: J | null): Map<string, WdFilm> {
     else if (kind === 'g') f.g.push(val);
     else if (kind === 'r') f.r = Math.round(+val) || undefined;
     else if (kind === 'i') f.i = val;
+    else if (kind === 's') f.sl = Math.max(f.sl ?? 0, +(v('v') ?? 0) || 0);
   }
   return films;
 }
@@ -397,6 +415,7 @@ export function pickWikidata(t: MovieTarget, films: Map<string, WdFilm>): Partia
     directors: uniq(f.d).slice(0, 3),
     cast: cast.slice(0, 15),
     genres: normGenres(f.g),
+    fame: f.sl,
     runtime: f.r && f.r > 20 && f.r < 400 ? f.r : undefined,
     imdb: f.i,
     wp: f.wp,
@@ -407,7 +426,7 @@ export function wikidataUrl(ts: MovieTarget[]): string {
   const vals = [...new Set(ts.flatMap((t) => labelVariants(t.title)))].map(sparqlStr).join(' ');
   const q = `SELECT ?film ?t ?k ?v ?vLabel ?sl WHERE { VALUES ?t { ${vals} } ?film rdfs:label ?t; wdt:P31 ?type. VALUES ?type { ${WD_TYPES} }
 { ?film wdt:P577 ?v. BIND("y" AS ?k) } UNION { ?film wdt:P57 ?v. BIND("d" AS ?k) } UNION { ?film wdt:P161 ?v. BIND("c" AS ?k) OPTIONAL { ?v wikibase:sitelinks ?sl } }
-UNION { ?film wdt:P136 ?v. BIND("g" AS ?k) } UNION { ?v schema:about ?film; schema:isPartOf <https://en.wikipedia.org/>. BIND("p" AS ?k) } UNION { ?film wdt:P2047 ?v. BIND("r" AS ?k) } UNION { ?film wdt:P345 ?v. BIND("i" AS ?k) }
+UNION { ?film wikibase:sitelinks ?v. BIND("s" AS ?k) } UNION { ?film wdt:P136 ?v. BIND("g" AS ?k) } UNION { ?v schema:about ?film; schema:isPartOf <https://en.wikipedia.org/>. BIND("p" AS ?k) } UNION { ?film wdt:P2047 ?v. BIND("r" AS ?k) } UNION { ?film wdt:P345 ?v. BIND("i" AS ?k) }
 SERVICE wikibase:label { bd:serviceParam wikibase:language "en". } }`;
   return `https://query.wikidata.org/sparql?${new URLSearchParams({ query: q, format: 'json' })}`;
 }
@@ -415,7 +434,11 @@ SERVICE wikibase:label { bd:serviceParam wikibase:language "en". } }`;
 async function lookupWikidata(ts: MovieTarget[]) {
   const j = await getJson(wikidataUrl(ts), { headers: { Accept: 'application/sparql-results+json' } }, 65000);
   const films = parseWikidata(j);
-  for (const t of ts) save(t.key, 'w', pickWikidata(t, films));
+  for (const t of ts) {
+    save(t.key, 'w', pickWikidata(t, films));
+    const m = metas.get(t.key);
+    if (m && !m.tried.includes('W')) m.tried += 'W'; // asked with the fame score (never re-asked for it)
+  }
 }
 
 /** Wikipedia intros + lead images for films Wikidata matched (20 per request). */
@@ -480,6 +503,7 @@ async function lookupTmdb(t: MovieTarget) {
     plot: s(d.overview),
     rated,
     score: n(d.vote_count) && n(d.vote_count)! >= 5 ? n(d.vote_average) : undefined,
+    fame: n(d.vote_count) != null ? Math.round(n(d.vote_count)! / 50) : undefined,
     runtime: n(d.runtime) || undefined,
     poster: s(d.poster_path) ? `${TMDB_IMG}w500${s(d.poster_path)}` : undefined,
     backdrop: s(d.backdrop_path) ? `${TMDB_IMG}w1280${s(d.backdrop_path)}` : undefined,

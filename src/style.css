@@ -1383,3 +1383,6 @@ button.link.tvMetaLink:hover { color: var(--accent); text-decoration-color: var(
 .libRow { scroll-snap-type: x proximity; }
 .libRow > div { flex: none; width: 150px; scroll-snap-align: start; }
 .libRow > div .tvCard { width: 100%; }
+
+.knownToggle.on { border-color: var(--accent); color: var(--accent); }
+.knownToggle svg { width: 14px; height: 14px; }
