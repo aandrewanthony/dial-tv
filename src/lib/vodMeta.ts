@@ -53,6 +53,8 @@ export interface VodMeta {
 export function isMainstream(m: VodMeta | undefined): boolean {
   if (!m?.ok) return false;
   if (m.fame != null) return m.fame >= 18;
+  // In the iTunes store with artwork: a commercial release.
+  if (m.tried.includes('i') && m.poster && !m.wp) return true;
   // Older lookups without a fame score: an English Wikipedia article with a director and a real cast.
   return !!m.wp && !!m.directors?.length && (m.cast?.length ?? 0) >= 4;
 }
@@ -259,6 +261,8 @@ function needs(key: string, src: string) {
   if (!m.tried.includes(src)) return true;
   // Films matched before the fame score existed: ask Wikidata once more (it also fills the score).
   if (src === 'w' && m.ok && m.fame == null && !m.tried.includes('W')) return true;
+  if (src === 'v' && m.ok && m.fame == null && !m.tried.includes('V')) return true;
+  if (src === 't' && m.ok && m.fame == null && !m.tried.includes('T')) return true;
   return !m.ok && Date.now() - m.at > RETRY_NO_MATCH;
 }
 
@@ -357,6 +361,8 @@ async function getJson(url: string, init?: RequestInit, timeoutMs = 25000): Prom
 async function lookupShow(t: ShowTarget) {
   const j = await getJson(`https://api.tvmaze.com/singlesearch/shows?${new URLSearchParams({ q: t.name, embed: 'cast' })}`);
   save(t.key, 'v', fromTvmaze(t.name, j));
+  const m = metas.get(t.key);
+  if (m && !m.tried.includes('V')) m.tried += 'V'; // asked with the popularity score
 }
 
 async function lookupItunes(t: MovieTarget) {
@@ -485,6 +491,10 @@ async function tmdb(path: string, params: Record<string, string>) {
   return getJson(`${TMDB}${path}?${qs}`, bearer ? { headers: { Authorization: `Bearer ${tmdbKey}` } } : undefined);
 }
 async function lookupTmdb(t: MovieTarget) {
+  try { await lookupTmdbInner(t); } finally { const m = metas.get(t.key); if (m && !m.tried.includes('T')) m.tried += 'T'; }
+}
+
+async function lookupTmdbInner(t: MovieTarget) {
   let res = arr((await tmdb('/search/movie', { query: t.title, ...(t.year ? { year: String(t.year) } : {}), include_adult: 'false' }))?.results);
   if (!res.length && t.year) res = arr((await tmdb('/search/movie', { query: t.title, include_adult: 'false' }))?.results);
   const hit = res.find((r) => (titlesMatch(s(r.title) ?? '', t.title) || titlesMatch(s(r.original_title) ?? '', t.title)) && yearOk(t.year, yearOf(s(r.release_date))));
@@ -579,7 +589,12 @@ function start() {
         wdBatch = Math.min(20, wdBatch + 1);
       } catch (e) {
         cursors.delete('w'); // re-pick these next time
-        if (ts.length === 1) { save(ts[0].key, 'w', null); return true; }
+        if (ts.length === 1) {
+          save(ts[0].key, 'w', null);
+          const m = metas.get(ts[0].key);
+          if (m && !m.tried.includes('W')) m.tried += 'W'; // don't ask about this title again
+          return true;
+        }
         wdBatch = Math.max(1, Math.floor(ts.length / 2));
         if (e instanceof HttpError && e.status === 429) throw e;
         if (!(e instanceof HttpError) && (e as Error)?.name !== 'AbortError') throw e; // offline: back off

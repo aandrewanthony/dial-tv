@@ -281,7 +281,7 @@ export default function WatchPage({ mode = 'tv' }: { mode?: 'tv' | 'sports' }) {
     }
     b.publish(state);
   }, [current, now, ctx, guideOpen, favList, phoneGame]);
-  useRedZoneSwitch(current?.id, org);
+  useRedZoneSwitch(current?.id, org, mode === 'sports');
 
   const categories = useProviderCategories(live, org);
   const liveSportIds = useMemo(() => {

@@ -24,13 +24,16 @@ export const setGuideAccess = (fn: () => Map<string, Program[]>) => { guide = fn
 const norm = (s: string) => s.toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
 const GENERIC = new Set(['state', 'city', 'united', 'real', 'club', 'new', 'san', 'los', 'saint', 'st', 'north', 'south', 'east', 'west', 'the', 'university', 'college', 'tech', 'fc', 'sc', 'of']);
 
-/** Ways a team is written: "lions", "detroit", "detroit lions" (words of 4+ letters, no generic ones alone). */
+/**
+ * Ways a team is written: "lions", "detroit lions" (words of 4+ letters, no generic ones alone). The city
+ * alone is NOT a key: two teams share "new york" / "los angeles", so a Jets feed would match a Giants game.
+ * (College teams' short names are the school, "Michigan", which is what feeds use.)
+ */
 function teamKeys(t: Team): string[] {
   const full = norm(t.name);
   const nick = norm(t.shortName);
-  const loc = nick && full.endsWith(nick) ? full.slice(0, full.length - nick.length).trim() : '';
   const keys = new Set<string>();
-  for (const k of [full, nick, loc]) {
+  for (const k of [full, nick]) {
     if (k.length >= 4 && !(GENERIC.has(k))) keys.add(k);
   }
   return [...keys];

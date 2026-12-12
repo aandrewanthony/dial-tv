@@ -28,8 +28,9 @@ export function RedZoneButton() {
  * staying at least 75 s on a game. Uses the same watchability score as Game Day (close + late,
  * your teams, fantasy stakes, red zone).
  */
-export function useRedZoneSwitch(currentId: string | undefined, org: Organized) {
-  const on = useRedZone((s) => s.on);
+export function useRedZoneSwitch(currentId: string | undefined, org: Organized, here = true) {
+  // Only on Watch Sports (where its button is); regular Live TV never jumps channels.
+  const on = useRedZone((s) => s.on) && here;
   const channels = useApp((s) => s.channels);
   const overrides = useApp((s) => s.networkOverrides);
   const ranked = useRankedGames((g) => g.state === 'in');
