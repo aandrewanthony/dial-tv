@@ -1,5 +1,5 @@
 import { useHealthDeps } from '../components/channels/useOrganized';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Flame, Maximize2, Volume2, X } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import Player from '../player/Player';
@@ -16,7 +16,8 @@ import { findPersonal, usePersonalChannels } from '../components/tv/personal';
 import { PersonalPlayer } from '../components/tv/PersonalPlayer';
 
 /** 2×2 multiview. Audio follows the focused tile; browsers may struggle beyond 4 HD streams. */
-export default function MultiviewPage() {
+export default function MultiviewPage({ sports = false }: { sports?: boolean }) {
+  const gridRef = useRef<HTMLDivElement>(null);
   const { channels, channelOrder, hidden } = useApp(useShallow((s) => ({ channels: s.channels, channelOrder: s.channelOrder, hidden: s.hidden })));
   const overrides = useApp((s) => s.networkOverrides);
   const games = useApp((s) => s.games);
@@ -80,6 +81,15 @@ export default function MultiviewPage() {
     return { options: opts, optToChannel: map };
   }, [liveMatches, list]);
 
+  // Dial TV Sports → Multiview: opens filled with the best live games when the grid is empty.
+  const filled = useRef(false);
+  useEffect(() => {
+    if (!sports || filled.current || !liveMatches.length) return;
+    filled.current = true;
+    if (useApp.getState().multiview.every((x) => !x)) autoFill();
+  }, [sports, liveMatches]); // eslint-disable-line react-hooks/exhaustive-deps
+  const fullScreen = () => { const el = gridRef.current; if (el) void (document.fullscreenElement ? document.exitFullscreen() : el.requestFullscreen()); };
+
   const autoFill = () => {
     const ids: (string | null)[] = [];
     for (const { ch } of liveMatches) {
@@ -104,10 +114,11 @@ export default function MultiviewPage() {
         </div>
         <div className="chips">
           <button onClick={autoFill}><Flame /> Fill with best live games</button>
+          <button onClick={fullScreen}><Maximize2 /> Full screen</button>
           <span className="muted small">Click a tile to give it audio · double-click to go full screen</span>
         </div>
       </div>
-      <div className={`mvGrid l${layout.replace('+', 'p')}`}>
+      <div ref={gridRef} className={`mvGrid l${layout.replace('+', 'p')}`}>
         {multiview.map((id, i) => {
           const ch = id ? list.find((c) => c.id === id) ?? channels.find((c) => c.id === id) : undefined;
           return (

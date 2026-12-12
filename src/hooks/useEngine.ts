@@ -9,6 +9,9 @@ import { applyRules, autoTuneTarget, HOUR, MIN, startOfDay } from '../lib/schedu
 import { gradeOpenBets, openLegs, recordEspnLines, useBets } from '../store/bets';
 import { useSchedulePrefs } from '../store/schedulePrefs';
 import { notify } from '../lib/notify';
+import { SPORTS_ROUTES, type Route } from '../app/router';
+
+const inSportsSection = () => SPORTS_ROUTES.includes(location.hash.replace(/^#\/?/, '').split('/')[0] as Route);
 
 const DAYS_BACK = 1;
 const DAYS_AHEAD = 6;
@@ -239,7 +242,8 @@ export function useEngine() {
           const bucket = clutchBucket(g);
           const key = `clutch:${g.id}:${bucket}`;
           const enteredBucket = !clutchInfo(old).clutch || clutchBucket(old) !== bucket;
-          if (app.settings.clutchAlerts && c.clutch && enteredBucket && !alerted.current.has(key)) {
+          // Clutch pop-ups only while you're in Dial TV Sports (regular TV stays quiet).
+          if (app.settings.clutchAlerts && inSportsSection() && c.clutch && enteredBucket && !alerted.current.has(key)) {
             alerted.current.add(key);
             const watching = app.favTeams.some((t) => t === `${g.league}:${g.home.abbr}` || t === `${g.league}:${g.away.abbr}`);
             const m = matchBroadcasts(g.broadcasts, app.channels, app.networkOverrides);

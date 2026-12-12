@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Ban, CalendarDays, ChevronDown, ChevronUp, Clock, Heart, History, Info, LayoutList, ListVideo, Pin, PinOff, Search, SlidersHorizontal, Tv } from 'lucide-react';
+import { Ban, CalendarDays, Star, Trophy, ChevronDown, ChevronUp, Clock, Heart, History, Info, LayoutList, ListVideo, Pin, PinOff, Search, SlidersHorizontal, Tv } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import { desktop } from '../lib/net';
 import Player, { type PlayerHandle } from '../player/Player';
@@ -14,16 +14,16 @@ import { findPersonal, nowNext, usePersonalChannels } from '../components/tv/per
 import { PersonalPlayer } from '../components/tv/PersonalPlayer';
 import { GuideOverlay } from '../components/tv/GuideOverlay';
 import { InfoBanner } from '../components/tv/InfoBanner';
-import { navigate } from '../app/router';
+import { navigate, useRoute } from '../app/router';
 import { isFavorite, isOrg, toggleFavorite, useOrganized } from '../components/channels/useOrganized';
 import { ChannelList } from '../components/channels/ChannelList';
 import { GroupRail, type RailItem } from '../components/channels/GroupRail';
 import { GroupPicker, GroupPickerAuto } from '../components/channels/GroupPicker';
-import { useSportRail } from '../components/channels/useSportRail';
-import { StartUpAsk, useStartUp } from '../components/tv/StartUp';
+import { useSportRail, type SportBucket } from '../components/channels/useSportRail';
+import { StartUpAsk, setDefaultChannel, useStartUp } from '../components/tv/StartUp';
 import { remoteGame, useGameFeed } from '../lib/penalty';
 import { RedZoneButton, useRedZoneSwitch } from '../components/tv/RedZone';
-import { SPORTS, sportInfo, type SportKey } from '../lib/sportsOf';
+import { SPORTS, SPORTS_TABS, sportInfo, sportsForTab, type SportKey, type SportsTab } from '../lib/sportsOf';
 import { useProviderCategories } from '../components/channels/useCategories';
 import { QualityButton } from '../components/channels/ChannelMenu';
 import { RecordButton } from '../components/tv/RecordButton';
@@ -52,6 +52,8 @@ export default function WatchPage({ mode = 'tv' }: { mode?: 'tv' | 'sports' }) {
   const overrides = useApp((s) => s.networkOverrides);
   const favorites = useApp((s) => s.favorites);
   const locked = useApp((s) => s.settings.locked);
+  const startup = useApp((s) => s.settings.startup);
+  const startChannel = useApp((s) => s.settings.startChannel);
   const theater = useApp((s) => s.theater);
   const loadingSources = useApp((s) => s.loadingSources);
   const playlistError = useApp((s) => s.playlists.find((p) => p.error)?.error);
@@ -74,8 +76,26 @@ export default function WatchPage({ mode = 'tv' }: { mode?: 'tv' | 'sports' }) {
   pinnedRef.current = pinned;
   const now = useNow(30_000);
   const minute = Math.floor(now / 60_000) * 60_000;
-  const sports = useSportRail(live, org, minute);
-  useStartUp(live, sports);
+  const allSports = useSportRail(live, org, minute);
+  useStartUp(live, allSports);
+  // Dial TV Sports tabs (All / Pro / College / Racing / More Sports): which sports show, split by level.
+  const sportsTab = useChannelPrefs((s) => s.sportsTab);
+  const { param } = useRoute();
+  useEffect(() => {
+    if (mode === 'sports' && param && SPORTS_TABS.some((t) => t.key === param)) setChannelPrefs({ sportsTab: param as SportsTab });
+  }, [mode, param]);
+  const sports = useMemo(() => {
+    if (mode !== 'sports' || sportsTab === 'all') return allSports;
+    const keep = new Set(sportsForTab(sportsTab));
+    const out = new Map<SportKey, SportBucket>();
+    for (const [k, b] of allSports) {
+      if (!keep.has(k)) { out.set(k, { ids: [], live: new Set(), idle: 0, college: new Set() }); continue; }
+      const pass = (id: string) => (sportsTab === 'college' ? k === 'college' || b.college.has(id) : sportsTab === 'pro' ? !b.college.has(id) : true);
+      const ids = b.ids.filter(pass);
+      out.set(k, { ids, live: new Set([...b.live].filter(pass)), idle: Math.min(b.idle, ids.length), college: new Set([...b.college].filter(pass)) });
+    }
+    return out;
+  }, [mode, sportsTab, allSports]);
   // Re-render while the banner shows so its clock/progress is current and it hides on time.
   const [, setBannerTick] = useState(0);
   /** Desktop mini player: shrink to a small always-on-top window in theater mode. */
@@ -239,7 +259,7 @@ export default function WatchPage({ mode = 'tv' }: { mode?: 'tv' | 'sports' }) {
   }, [games, channels, overrides, current, personal]);
   // One ESPN summary poller for both the penalty toasts and the phone's Game tab.
   const phoneConnected = useRemotePhoneConnected();
-  const gameFeed = useGameFeed(liveGame, phoneConnected);
+  const gameFeed = useGameFeed(liveGame, phoneConnected, mode === 'sports');
   const revealGame = useApp((s) => (liveGame ? showScore(s, liveGame.id) : true));
   const phoneGame = useMemo(() => (liveGame ? remoteGame(liveGame, gameFeed, revealGame) : undefined), [liveGame, gameFeed, revealGame]);
 
@@ -290,13 +310,17 @@ export default function WatchPage({ mode = 'tv' }: { mode?: 'tv' | 'sports' }) {
       { key: 'recent', label: 'Recently watched', count: recent.filter((id) => list.some((c) => c.id === id)).length, icon: <Clock /> },
     );
     if (mode === 'tv' && personalChannels.length) items.push({ key: 'mine', label: 'My Channels', count: personalChannels.length, icon: <Tv /> });
+    // Regular TV: sports are one quiet link to Dial TV Sports.
+    if (mode === 'tv' && allSportIds.length) items.push({ key: 'goto:sports', label: 'Sports', count: allSportIds.length, icon: <Trophy /> });
     if (dead.length) items.push({ key: 'dead', label: 'Dead channels', count: dead.length, icon: <Ban /> });
 
     if (mode === 'sports') {
       // Every sport is listed: ones with channels first, the rest greyed out.
       const has = (k: SportKey) => sports.get(k)!.ids.length > 0;
+      const inTab = new Set(sportsForTab(sportsTab));
+      const tabSports = SPORTS.filter((x) => inTab.has(x.key));
       let first = true;
-      for (const sp of [...SPORTS.filter((x) => has(x.key)), ...SPORTS.filter((x) => !has(x.key))]) {
+      for (const sp of [...tabSports.filter((x) => has(x.key)), ...tabSports.filter((x) => !has(x.key))]) {
         const b = sports.get(sp.key)!;
         items.push({ key: `sport:${sp.key}`, label: sp.label, count: b.ids.length - b.idle || b.ids.length, icon: sp.icon, live: b.live.size, dim: !b.ids.length, big: true, ...(first ? { section: 'SPORTS' } : {}) });
         first = false;
@@ -305,10 +329,14 @@ export default function WatchPage({ mode = 'tv' }: { mode?: 'tv' | 'sports' }) {
       categories.forEach((cat, i) => items.push({ key: `cat:${cat.name}`, label: cat.name, count: cat.ids.length, ...(i === 0 ? { section: 'CATEGORIES' } : {}) }));
     }
     return items;
-  }, [mode, list, favorites, recent, personalChannels, sports, dead, categories, liveSportIds, allSportIds]);
+  }, [mode, list, favorites, recent, personalChannels, sports, dead, categories, liveSportIds, allSportIds, sportsTab]);
   const defaultRail = mode === 'sports' ? (liveSportIds.length ? 'sport:live' : 'sport:any') : 'all';
   const rail = railItems.some((i) => i.key === railGroup && !i.fold && !i.dim) ? railGroup : defaultRail;
-  const pickRail = (k: string) => { setFilter(''); setRail(k); };
+  const pickRail = (k: string) => {
+    if (k === 'goto:sports') return navigate('sportswatch');
+    setFilter('');
+    setRail(k);
+  };
   const toggleFold = (key: string) => {
     const code = key.startsWith('fold:') ? key.slice(5) : key;
     const cur = key.startsWith('fold:') ? !!railItems.find((i) => i.key === key)?.open : (railFolds[code] ?? true);
@@ -362,6 +390,7 @@ export default function WatchPage({ mode = 'tv' }: { mode?: 'tv' | 'sports' }) {
 
   const { now: np, next } = nowNext(current.id, now, ctx);
   const fav = isFavorite(favorites, current);
+  const isDefault = startup === 'channel' && !!startChannel && (startChannel === current.id || (isOrg(current) && current.memberIds.includes(startChannel)));
   const idx = list.findIndex((c) => c.id === current.id);
   const step = (d: number) => tune(list[(idx + d + list.length) % list.length].id);
   const prev = prevChannelId ? list.find((c) => c.id === prevChannelId) ?? full.find((c) => c.id === prevChannelId) : undefined;
@@ -415,6 +444,11 @@ export default function WatchPage({ mode = 'tv' }: { mode?: 'tv' | 'sports' }) {
             <button onClick={() => toggleFavorite(current)}>
               <Heart fill={fav ? 'currentColor' : 'none'} /> {fav ? 'Favorited' : 'Favorite'}
             </button>
+            {!personal && (
+              <button className={isDefault ? 'on' : ''} onClick={() => setDefaultChannel(isDefault ? undefined : current.id)} title={isDefault ? 'Dial TV opens on this channel. Click to go back to the last channel.' : 'Open Dial TV on this channel'}>
+                <Star fill={isDefault ? 'currentColor' : 'none'} /> {isDefault ? 'Default channel' : 'Set as default'}
+              </button>
+            )}
             {!personal && <RecordButton channel={current} now={np} />}
             {mode === 'sports' && <RedZoneButton />}
             {org1 && <QualityButton c={org1} />}
@@ -425,7 +459,16 @@ export default function WatchPage({ mode = 'tv' }: { mode?: 'tv' | 'sports' }) {
         </div>
       </section>
 
-      <StartUpAsk current={current} sportsWithChannels={SPORTS.filter((x) => sports.get(x.key)!.ids.length).map((x) => x.key)} />
+      <StartUpAsk current={current} sportsWithChannels={mode === 'sports' ? SPORTS.filter((x) => allSports.get(x.key)!.ids.length).map((x) => x.key) : []} />
+      {mode === 'sports' && (
+        <nav className="sportsTabs" aria-label="Sports tabs">
+          {SPORTS_TABS.map((t) => (
+            <button key={t.key} className={sportsTab === t.key ? 'on' : ''} aria-pressed={sportsTab === t.key} onClick={() => { setChannelPrefs({ sportsTab: t.key, sportsRail: 'sport:live' }); setFilter(''); }}>
+              <span aria-hidden>{t.icon}</span> {t.label}
+            </button>
+          ))}
+        </nav>
+      )}
       {mode === 'sports' && [...sports.values()].some((b) => b.ids.length) && (
         <nav className="sportBar" aria-label="Sports">
           <button className={`sportTab live ${rail === 'sport:live' ? 'on' : ''}`} aria-pressed={rail === 'sport:live'} onClick={() => pickRail('sport:live')}>

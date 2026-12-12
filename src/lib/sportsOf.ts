@@ -9,7 +9,9 @@ import type { League } from '../types';
 
 export type SportKey =
   | 'football' | 'basketball' | 'baseball' | 'hockey' | 'soccer' | 'college' | 'tennis' | 'golf'
-  | 'fighting' | 'wrestling' | 'motor' | 'horse' | 'rugby' | 'cricket' | 'olympics' | 'networks';
+  | 'fighting' | 'wrestling' | 'motor' | 'horse' | 'rugby' | 'cricket' | 'olympics' | 'networks'
+  | 'billiards' | 'darts' | 'bowling' | 'poker' | 'cycling' | 'lacrosse' | 'volleyball' | 'athletics'
+  | 'rodeo' | 'pickleball' | 'esports' | 'outdoors';
 
 export const SPORTS: { key: SportKey; label: string; icon: string }[] = [
   { key: 'football', label: 'Football', icon: '🏈' },
@@ -27,8 +29,48 @@ export const SPORTS: { key: SportKey; label: string; icon: string }[] = [
   { key: 'rugby', label: 'Rugby', icon: '🏉' },
   { key: 'cricket', label: 'Cricket', icon: '🏏' },
   { key: 'olympics', label: 'Olympics', icon: '🏅' },
+  { key: 'billiards', label: 'Billiards', icon: '🎱' },
+  { key: 'darts', label: 'Darts', icon: '🎯' },
+  { key: 'bowling', label: 'Bowling', icon: '🎳' },
+  { key: 'poker', label: 'Poker', icon: '🃏' },
+  { key: 'cycling', label: 'Cycling', icon: '🚴' },
+  { key: 'lacrosse', label: 'Lacrosse', icon: '🥍' },
+  { key: 'volleyball', label: 'Volleyball', icon: '🏐' },
+  { key: 'athletics', label: 'Track & field', icon: '🏃' },
+  { key: 'rodeo', label: 'Rodeo & bull riding', icon: '🐂' },
+  { key: 'pickleball', label: 'Pickleball', icon: '🏓' },
+  { key: 'esports', label: 'Esports', icon: '🎮' },
+  { key: 'outdoors', label: 'Fishing & outdoors', icon: '🎣' },
   { key: 'networks', label: 'Sports networks', icon: '📺' },
 ];
+
+/**
+ * Dial TV Sports tabs. Racing: motorsports and horse racing. More Sports: the one-offs
+ * (billiards, darts, bowling, rodeo…). Pro / College: the big team sports split by level.
+ */
+export type SportsTab = 'all' | 'pro' | 'college' | 'racing' | 'more';
+export const SPORTS_TABS: { key: SportsTab; label: string; icon: string }[] = [
+  { key: 'all', label: 'All sports', icon: '🏆' },
+  { key: 'pro', label: 'Pro', icon: '⭐' },
+  { key: 'college', label: 'College', icon: '🎓' },
+  { key: 'racing', label: 'Racing', icon: '🏁' },
+  { key: 'more', label: 'More Sports', icon: '🎯' },
+];
+const TEAM: SportKey[] = ['football', 'basketball', 'baseball', 'hockey', 'soccer', 'lacrosse', 'volleyball'];
+const MORE: SportKey[] = ['billiards', 'darts', 'bowling', 'poker', 'cycling', 'athletics', 'rodeo', 'pickleball', 'esports', 'outdoors', 'rugby', 'cricket', 'olympics', 'lacrosse', 'volleyball', 'tennis', 'golf', 'fighting', 'wrestling'];
+/** Sports shown under a tab. */
+export function sportsForTab(tab: SportsTab): SportKey[] {
+  switch (tab) {
+    case 'racing': return ['motor', 'horse'];
+    case 'more': return MORE;
+    case 'college': return [...TEAM, 'college'];
+    case 'pro': return [...TEAM, 'tennis', 'golf', 'fighting', 'wrestling', 'networks'];
+    default: return SPORTS.map((s) => s.key);
+  }
+}
+
+/** College-level by name / group / programme: NCAA, conference networks, "College Football"… */
+export const COLLEGE_RE = /college|ncaa[fbmw]?|b1g|big ten|btnd?|sec network|secn|acc network|accn|pac[- ]?12|longhorn network|espnu|flocollege|universit|nit|march madness|bowl game|cfp|big 12|big east|mountain west/i;
 
 export const sportInfo = (k: SportKey) => SPORTS.find((s) => s.key === k)!;
 
@@ -46,6 +88,18 @@ const RULES: [SportKey, RegExp][] = [
   ['fighting', /\bufc\b|boxing|\bmma\b|bellator|\bpfl\b|fight|top rank|\bpbc\b|\bppv\b/],
   ['wrestling', /\bwwe\b|\baew\b|wrestling|\btna\b|\broh\b|\bnjpw\b|smackdown|\braw\b/],
   ['motor', /\bf1\b|formula ?1|formula one|nascar|motogp|indycar|motorsports?|motor sports?|\bspeed\b|racing|rally|\bimsa\b|supercross/],
+  ['billiards', /billiard|\bpool\b|snooker|9[- ]?ball|8[- ]?ball|mosconi|matchroom pool/],
+  ['darts', /\bdarts?\b|\bpdc\b|\bbdo\b/],
+  ['bowling', /bowling|\bpba\b/],
+  ['poker', /poker|\bwsop\b|world series of poker/],
+  ['cycling', /cycling|tour de france|giro d|vuelta|velodrome|\bbmx\b/],
+  ['lacrosse', /lacrosse|\bpll\b|\bnll\b/],
+  ['volleyball', /volleyball|\bavp\b/],
+  ['athletics', /track (and|&) field|athletics|marathon|diamond league|\bnyrr\b/],
+  ['rodeo', /rodeo|\bpbr\b|bull ?riding|\bnfr\b/],
+  ['pickleball', /pickleball|\bppa\b|\bmlp\b/],
+  ['esports', /e-?sports|\bleague of legends\b|call of duty league|\bcdl\b/],
+  ['outdoors', /fishing|hunting|outdoor channel|sportsman|\bbassmaster|\bmlf\b/],
   ['rugby', /rugby|\bnrl\b|super league/],
   ['cricket', /cricket|willow|\bipl\b|\bbbl\b|\bt20\b/],
   ['olympics', /olympic|paralympic/],

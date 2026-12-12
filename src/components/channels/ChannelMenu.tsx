@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { Check, ChevronDown, EyeOff, Heart, Layers, MonitorPlay } from 'lucide-react';
+import { Check, ChevronDown, EyeOff, Heart, Layers, MonitorPlay, Star } from 'lucide-react';
 import { useApp } from '../../store/app';
 import { setVariantChoice, toggleGroupHidden } from '../../store/channelPrefs';
 import { activeVariant, type OrgChannel } from '../../lib/channelOrg';
 import type { Channel } from '../../types';
 import { isFavorite, isOrg, toggleFavorite } from './useOrganized';
+import { setDefaultChannel } from '../tv/StartUp';
 import { DeadMenuItems } from './DeadChannels';
 
 /** Small floating menu at a screen point; closes on outside click, Escape or scroll. */
@@ -60,6 +61,7 @@ export function ChannelMenu({ c, x, y, onClose }: { c: Channel; x: number; y: nu
     <Popover x={x} y={y} onClose={onClose} label={`${c.name} menu`}>
       <div className="chMenuHead">{org?.displayName ?? c.name}</div>
       <button role="menuitem" onClick={() => { toggleFavorite(c); onClose(); }}><Heart fill={fav ? 'currentColor' : 'none'} /> {fav ? 'Remove from favorites' : 'Add to favorites'}</button>
+      <button role="menuitem" onClick={() => { setDefaultChannel(c.id); onClose(); }}><Star /> Set as default channel</button>
       {org && org.variants.length > 1 && (
         <>
           <div className="chMenuSep">Quality</div>

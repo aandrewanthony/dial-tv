@@ -141,8 +141,8 @@ function mlbSituation(s: { outs?: number; onFirst?: unknown; onSecond?: unknown;
  * already thrown when you tune in are skipped) and returns the latest feed for the phone.
  * `phone`: a paired phone is connected (it wants the feed for any league with plays).
  */
-export function useGameFeed(game: SportEvent | undefined, phone: boolean): GameFeed | undefined {
-  const alertsOn = useApp((s) => s.settings.penaltyAlerts !== false);
+export function useGameFeed(game: SportEvent | undefined, phone: boolean, alertsHere = true): GameFeed | undefined {
+  const alertsOn = useApp((s) => s.settings.penaltyAlerts !== false) && alertsHere;
   const league = game?.id.split(':')[0] as League | undefined;
   const live = !!game && game.state === 'in' && !!league;
   const wantAlerts = live && alertsOn && penaltyLeague(league!);

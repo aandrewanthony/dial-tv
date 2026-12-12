@@ -13,6 +13,12 @@ export type StartMode = Settings['startup'];
 const setStart = (p: Partial<Pick<Settings, 'startup' | 'startChannel' | 'startSport' | 'startupAsked'>>) =>
   useApp.getState().update((st) => ({ settings: { ...st.settings, startupAsked: true, ...p } }));
 
+/** Set (or clear, with undefined) the channel Dial TV opens on. */
+export function setDefaultChannel(id: string | undefined) {
+  setStart(id ? { startup: 'channel', startChannel: id } : { startup: 'last' });
+  if (id) useApp.getState().toast({ kind: 'info', title: 'Default channel set', body: 'Dial TV will open on this channel.', ttl: 3000 });
+}
+
 let applied = false;
 let routed = false;
 

@@ -48,6 +48,7 @@ const NAV: Record<Section, [Route, typeof Tv, string][]> = {
   sports: [
     ['home', Home, 'Game Day'],
     ['sportswatch', MonitorPlay, 'Watch Sports'],
+    ['sportsmulti', Grid2x2, 'Multiview'],
     ['sports', Trophy, 'Scores'],
     ['teams', Shield, 'My Teams'],
     ['fantasy', Gamepad2, 'Fantasy'],
@@ -63,6 +64,7 @@ const TITLES: Record<Route, [string, string]> = {
   tv: ['DIAL TV', 'Home'],
   home: ['DIAL TV SPORTS', 'Game Day'],
   sportswatch: ['DIAL TV SPORTS', 'Watch Sports'],
+  sportsmulti: ['DIAL TV SPORTS', 'Multiview'],
   watch: ['LIVE', 'Live TV'],
   guide: ['LISTINGS', 'Program Guide'],
   sports: ['DIAL TV SPORTS', 'Scores'],
@@ -160,7 +162,8 @@ export default function App() {
             {route === 'recordings' && <RecordingsPage />}
             {route === 'channels' && <ChannelsPage />}
             {route === 'teams' && <TeamsPage />}
-            {route === 'multiview' && <MultiviewPage />}
+            {route === 'multiview' && <MultiviewPage key="tv" />}
+            {route === 'sportsmulti' && <MultiviewPage key="sports" sports />}
             {route === 'schedule' && <SchedulePage />}
             {route === 'settings' && <SettingsPage />}
           </Suspense>
@@ -202,7 +205,7 @@ function useGlobalKeys(route: Route) {
       const go = (id?: string) => {
         if (!id) return;
         // On Multiview the channel goes into a tile (first empty, else the focused one).
-        if (route === 'multiview') { window.dispatchEvent(new CustomEvent('dial:mvtune', { detail: id })); return; }
+        if (route === 'multiview' || route === 'sportsmulti') { window.dispatchEvent(new CustomEvent('dial:mvtune', { detail: id })); return; }
         s.tune(id);
         if (route !== 'watch') navigate('watch');
       };

@@ -4,13 +4,13 @@ export type Route =
   // TV
   | 'tv' | 'watch' | 'guide' | 'movies' | 'recordings' | 'channels' | 'multiview'
   // Dial TV Sports
-  | 'home' | 'sportswatch' | 'sports' | 'teams' | 'fantasy' | 'bets'
+  | 'home' | 'sportswatch' | 'sportsmulti' | 'sports' | 'teams' | 'fantasy' | 'bets'
   // Shared
   | 'schedule' | 'settings';
-export const ROUTES: Route[] = ['tv', 'watch', 'guide', 'movies', 'recordings', 'channels', 'multiview', 'home', 'sportswatch', 'sports', 'teams', 'fantasy', 'bets', 'schedule', 'settings'];
+export const ROUTES: Route[] = ['tv', 'watch', 'guide', 'movies', 'recordings', 'channels', 'multiview', 'home', 'sportswatch', 'sportsmulti', 'sports', 'teams', 'fantasy', 'bets', 'schedule', 'settings'];
 export type Section = 'tv' | 'sports';
 export const TV_ROUTES: Route[] = ['tv', 'watch', 'guide', 'movies', 'recordings', 'channels', 'multiview'];
-export const SPORTS_ROUTES: Route[] = ['home', 'sportswatch', 'sports', 'teams', 'fantasy', 'bets'];
+export const SPORTS_ROUTES: Route[] = ['home', 'sportswatch', 'sportsmulti', 'sports', 'teams', 'fantasy', 'bets'];
 export const sectionOf = (r: Route): Section | null => (TV_ROUTES.includes(r) ? 'tv' : SPORTS_ROUTES.includes(r) ? 'sports' : null);
 
 function parse(): { route: Route; param?: string } {
