@@ -1578,3 +1578,8 @@ html.tv .castCard:focus .castPhoto { outline: 3px solid var(--accent); outline-o
 .resumeCard:hover .resumeArt i, .resumeCard:focus .resumeArt i { opacity: 1; }
 .resumeArt em { position: absolute; left: 0; bottom: 0; height: 4px; background: var(--accent); }
 .resumeCard small { color: var(--muted); font-size: 12px; }
+
+/* Card titles: stay inside the card (two lines, then …) — long names were running into the next card */
+.tvCard, .resumeCard { min-width: 0; overflow: hidden; }
+.tvCard > b, .resumeCard > b { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; white-space: normal; overflow: hidden; text-overflow: ellipsis; max-width: 100%; width: auto; line-height: 1.25; overflow-wrap: anywhere; }
+.tvCard > small, .resumeCard > small { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
