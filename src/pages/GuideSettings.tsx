@@ -12,7 +12,7 @@ import { redactUrl, safeUrl } from '../lib/url';
 import { isDesktop } from '../lib/net';
 import { ensureOnlineGuide, fmtCount, guideMatch, loadGuide, useGuide, useGuidePrefs, type GuideRefresh, type PlaylistRefresh } from '../store/guide';
 import { MAX_DAYS } from '../workers/epgCore';
-import { GuideStatus } from './GuidePage';
+import { GuideRefresh as GuideRefreshBar } from '../components/GuideRefresh';
 
 const REFRESH_OPTS: [GuideRefresh, string][] = [['6h', 'Every 6 hours'], ['12h', 'Every 12 hours'], ['daily', 'Once a day']];
 const PL_OPTS: [PlaylistRefresh, string][] = [['manual', 'Manual'], ['daily', 'Once a day']];
@@ -54,7 +54,7 @@ export function GuideDataPanel() {
         The guide loads automatically online in the background, keeps itself up to date, and opens instantly from this device.
         {!isDesktop() && ' In the browser, the guide host must allow cross-origin requests — the desktop app has no such limit.'}
       </p>
-      <GuideStatus />
+      <GuideRefreshBar className="panelRefresh" />
       {epgSources.map((p) => (
         <div className="srcRow" key={p.id}>
           <Toggle on={p.enabled} label={`Enable guide ${p.name}`} onChange={(v) => update((st) => ({ epgSources: st.epgSources.map((x) => (x.id === p.id ? { ...x, enabled: v } : x)) }))} />
@@ -80,7 +80,7 @@ export function GuideDataPanel() {
 
       <div className="guidePrefs">
         <div className="setting">
-          <div><b>Online guide</b><span>Free listings added automatically: open-epg.com for US channels (always), epgshare01.online for other countries when your playlist has no guide or its guide misses most channels.</span></div>
+          <div><b>Online guide</b><span>Free listings from epgshare01.online, added automatically: for US channels always (cable networks, plus local stations when your lineup has them), for other countries when your playlist has no guide or its guide misses most channels.</span></div>
           <Toggle on={prefs.online} label="Online guide" onChange={(v) => { useGuidePrefs.setState({ online: v }); if (v) ensureOnlineGuide(); }} />
         </div>
         <div className="setting">

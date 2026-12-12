@@ -88,6 +88,8 @@ describe('guide store', () => {
   beforeEach(() => {
     fetches = [];
     guideDebug.noWorker = true;
+    // These tests count downloads of the playlist's own guide: keep the free online guide out.
+    useGuidePrefs.setState({ online: false });
     vi.stubGlobal('fetch', vi.fn(async (url: string) => {
       fetches.push(url);
       return new Response(gzipSync(guideXml()), { headers: { 'content-type': 'application/gzip' } });

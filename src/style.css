@@ -1269,3 +1269,49 @@ button.tvCat b { font-size: 14px; font-weight: 700; text-align: center; }
 button.tvCat small { font-size: 12px; color: var(--muted); }
 button.tvCat:hover { border-color: var(--accent); background: var(--panel2); }
 .brand .brandSports { font: 700 10px var(--mono); font-style: normal; letter-spacing: .14em; color: var(--accent); margin-left: 6px; align-self: flex-end; margin-bottom: 4px; }
+
+/* ---------- Guide refresh, channel logos, cable-style Live TV rows (v0.9.1) ---------- */
+/* Channel logo box: letters underneath until the image has loaded (fixed size, no layout jump). */
+.chMark { position: relative; }
+.chMark.hasLogo img { position: absolute; inset: 0; opacity: 0; transition: opacity .15s; }
+.chMark.hasLogo img.ok { opacity: 1; }
+.chMarkTxt { color: var(--muted); }
+
+/* "Refresh guide" + "Updated 2:14 PM · 79 of 90 channels" */
+.guidePageHead { display: flex; justify-content: flex-end; margin-bottom: 10px; }
+.guideRefresh { display: flex; align-items: center; gap: 10px; min-width: 0; flex-wrap: wrap; }
+.guideRefreshBtn { display: inline-flex; align-items: center; gap: 7px; padding: 7px 14px; font-size: 13px; font-weight: 600; border: 1px solid var(--line2); border-radius: 8px; background: var(--panel2); white-space: nowrap; }
+.guideRefreshBtn:hover:not(:disabled) { border-color: var(--accent); }
+.guideRefreshBtn:disabled { opacity: 1; color: var(--muted); }
+.guideRefreshBtn svg { width: 15px; height: 15px; }
+.guideRefreshText { display: flex; flex-direction: column; gap: 3px; min-width: 0; font-size: 12px; color: var(--muted); }
+.guideRefreshText small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 46ch; }
+.guideRefreshErr { color: var(--bad); }
+.guideRefreshBar { display: block; position: relative; width: 180px; height: 4px; border-radius: 4px; background: var(--line); overflow: hidden; }
+.guideRefreshBar i { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: var(--accent); transition: width .2s; }
+.guideRefreshBar i.indet { width: 30%; animation: gIndet 1.2s ease-in-out infinite; }
+.guideRefreshCancel { padding: 4px; }
+.guideRefresh.panelRefresh { margin: 10px 0; padding: 9px 12px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); }
+.tvGuideRefresh { position: absolute; right: 16px; bottom: 12px; justify-content: flex-end; }
+.tvGuideRefresh .guideRefreshText { align-items: flex-end; }
+
+/* Live TV list: rows read like a cable box guide. */
+.lineupList > button.lineupRow { height: 76px; gap: 12px; padding: 0 10px 0 6px; }
+.lineupList .lnNum { font: 700 20px/1 var(--mono); width: 56px; color: var(--text); letter-spacing: -.02em; }
+.lineupList .lineupRow.selected .lnNum { color: var(--accent); }
+.lineupList .lnMain { gap: 2px; }
+.lineupList .lnName b { font-size: 14.5px; }
+.lineupList .lnNow { gap: 8px; }
+.lineupList .lnNow .np1 { color: #d6dae2; font-size: 12.5px; font-weight: 600; flex: 0 1 auto; }
+.lineupList .lnNow .np1.dim { color: var(--dim); font-weight: 400; }
+.lnLeft { color: var(--muted); font-size: 11px; white-space: nowrap; flex: none; }
+.lineupList .lnBar { width: auto; max-width: 260px; height: 3px; margin: 2px 0 1px; }
+.lnNext { color: var(--muted); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lnNext > span { font: 700 9.5px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--dim); }
+.app.compact .lineupList > button.lineupRow { padding: 0 6px 0 2px; }
+@media (max-width: 760px) {
+  .lineupList .lnNum { font-size: 16px; width: 40px; }
+  .lineupList .lnBar { display: block; }
+  .guideRefreshText small { max-width: 30ch; }
+  .tvGuideRefresh { position: static; margin-top: 6px; }
+}

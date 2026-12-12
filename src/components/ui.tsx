@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { Lock, X } from 'lucide-react';
 import type { Channel, Program, Team } from '../types';
 import { lockedSet, programsByChannel, sha256, useApp } from '../store/app';
+import { useGuideIcon } from '../store/guideIcons';
 
 export function Modal({ title, onClose, children, wide }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean }) {
   useEffect(() => {
@@ -43,11 +44,44 @@ export function TeamLogo({ team, size = 28 }: { team: Team; size?: number }) {
   );
 }
 
+/** Logo URLs that failed / loaded this session: virtualized rows remount often and shouldn't retry or flash. */
+const badLogo = new Set<string>();
+const goodLogo = new Set<string>();
+
+/**
+ * Channel logo: the playlist's tvg-logo, else the guide's <icon> for the matched guide channel,
+ * else the letters mark. Fixed-size box (no layout jump); the letters show until the image loads.
+ */
 export function ChannelMark({ channel, size = 40 }: { channel: Channel; size?: number }) {
-  return channel.logo ? (
-    <span className="chMark" style={{ width: size, height: size }}><img src={channel.logo} alt="" loading="lazy" referrerPolicy="no-referrer" onError={(e) => ((e.target as HTMLImageElement).style.display = 'none')} /></span>
-  ) : (
-    <span className="chMark" style={{ width: size, height: size }}>{channel.mark}</span>
+  const icon = useGuideIcon(channel);
+  const [, setFails] = useState(0);
+  const src = channel.logo && !badLogo.has(channel.logo) ? channel.logo : icon && !badLogo.has(icon) ? icon : undefined;
+  return (
+    <span className={`chMark ${src ? 'hasLogo' : ''}`} style={{ width: size, height: size, fontSize: size < 30 ? 9 : undefined }}>
+      {src ? (
+        <MarkImg key={src} src={src} mark={channel.mark} onFail={() => { badLogo.add(src); setFails((n) => n + 1); }} />
+      ) : channel.mark}
+    </span>
+  );
+}
+
+function MarkImg({ src, mark, onFail }: { src: string; mark: string; onFail: () => void }) {
+  const [ok, setOk] = useState(() => goodLogo.has(src));
+  return (
+    <>
+      {!ok && <span className="chMarkTxt" aria-hidden>{mark}</span>}
+      <img
+        src={src}
+        alt=""
+        loading="lazy"
+        decoding="async"
+        draggable={false}
+        referrerPolicy="no-referrer"
+        className={ok ? 'ok' : ''}
+        onLoad={() => { goodLogo.add(src); setOk(true); }}
+        onError={onFail}
+      />
+    </>
   );
 }
 

@@ -49,7 +49,7 @@ export const DEFAULT_CHANNEL_PREFS: ChannelPrefs = {
   sportsRail: 'sport:live',
   railFolds: {},
   guideSport: '',
-  guideSort: 'live',
+  guideSort: 'lineup',
   hideDead: false,
   keepDead: [],
 };

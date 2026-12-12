@@ -15,9 +15,11 @@
 import { create } from 'zustand';
 import type { Channel, Program } from '../types';
 import { dismissKey, isLive, orderedChannels, registerProgramIndex, useApp } from './app';
-import { ALWAYS_ONLINE, EXTRA_GUIDES, isOnlineGuideUrl, lineupCountries, ONLINE_ID, onlineGuideUrl } from '../lib/onlineGuide';
+import { ALWAYS_ONLINE, EXTRA_GUIDES, isOnlineGuideUrl, lineupCountries, ONLINE_ID, onlineGuideUrl, RETIRED_GUIDE_RE, RETIRED_NOTE } from '../lib/onlineGuide';
 import { localeCountry } from '../lib/channelOrg';
 import { isDesktop, viaShell } from '../lib/net';
+import { safeImageUrl } from '../lib/url';
+import { setGuideIcons } from './guideIcons';
 import { decodeGuide, DEFAULT_DAYS, EpgMatcher, rowFields, type DecodedGuide, type GuideCache, type GuideSourceMeta, type Resolved } from '../workers/epgCore';
 import { clearGuideCache, readGuideCache, readGuidePrefs, writeGuidePrefs } from '../workers/guideDb';
 import { runGuideJob, type GuideJobProgress, type GuideJobRequest, type GuideJobSource } from '../workers/guideJob';
@@ -132,6 +134,7 @@ export async function remap(): Promise<void> {
     lists = new Map();
     const empty: Program[] = [];
     registerProgramIndex(empty, new Map());
+    setGuideIcons(new Map());
     useApp.setState({ programs: empty });
     useGuide.setState((s) => ({ matched: 0, liveChannels: live.length, needsReload: 0, rev: s.rev + 1 }));
     return;
@@ -209,6 +212,14 @@ export async function remap(): Promise<void> {
   } catch {
     /* keep the raw counts */
   }
+  // Guide logos (<icon src>) for every matched channel: ChannelMark's fallback when the playlist has none.
+  const icons = new Map<string, string>();
+  for (const [id, r] of res) {
+    const ci = keyIdx.get(r.key);
+    const src = ci == null ? undefined : safeImageUrl(g.channels[ci].icon);
+    if (src) icons.set(id, src.replace(/^http:\/\/(dtil\.tmsimg\.com|[a-z0-9-]+\.tmsimg\.com)\//i, 'https://$1/'));
+  }
+  setGuideIcons(icons);
   const usedKeys = new Set([...res.values()].map((r) => r.key));
   const unmatchedEpg = g.channels.filter((c) => c.s != null && !usedKeys.has(c.id)).map((c) => ({ id: c.id, name: c.names[0] ?? c.id }));
   lists = next;
@@ -296,35 +307,55 @@ export async function initGuide(): Promise<void> {
  * channels, add the free online guide for the lineup's countries (it then downloads by itself).
  */
 export function ensureOnlineGuide() {
+  if (!useApp.getState().hydrated || useApp.getState().loadingSources) return;
+  fixRetiredGuides();
   if (!useGuidePrefs.getState().online) return;
   const app = useApp.getState();
-  if (!app.hydrated || app.loadingSources) return;
   const live = liveChannels();
   if (!live.length) return;
   const g = useGuide.getState();
   const own = app.epgSources.filter((e) => e.enabled && !isOnlineGuideUrl(e.url));
   const weak = !own.length || (g.loaded && !g.loading && g.liveChannels > 0 && g.matched / g.liveChannels < 0.5);
   const countries = lineupCountries(live, localeCountry());
-  // An online guide added earlier with an older link (e.g. epgshare for the US): switch it to the current default.
-  const stale = app.epgSources.filter((e) => /^online-[A-Z]{2}$/.test(e.id) && isOnlineGuideUrl(e.url) && e.url !== onlineGuideUrl(e.id.slice(7)));
-  if (stale.length) {
-    app.update((st) => ({ epgSources: st.epgSources.map((e) => (stale.some((x) => x.id === e.id) && onlineGuideUrl(e.id.slice(7)) ? { ...e, url: onlineGuideUrl(e.id.slice(7))!, error: undefined } : e)) }));
-    setTimeout(() => void loadGuide({ background: true }), 1500);
-  }
   const add = countries
     .filter((cc) => weak || ALWAYS_ONLINE.has(cc))
     .map((cc) => ({ cc, url: onlineGuideUrl(cc)! }))
-    .filter((x) => !app.epgSources.some((e) => e.url === x.url) && !app.dismissedEpgUrls.includes(x.url) && !app.dismissedEpgUrls.includes(dismissKey(x.url)));
+    .filter((x) => x.url && !app.epgSources.some((e) => e.url === x.url || e.id === ONLINE_ID(x.cc)) && !app.dismissedEpgUrls.includes(x.url) && !app.dismissedEpgUrls.includes(dismissKey(x.url)));
   const extra = countries.filter((cc) => weak || ALWAYS_ONLINE.has(cc)).flatMap((cc) => EXTRA_GUIDES[cc] ?? [])
-    .filter((e) => !app.epgSources.some((s) => s.id === e.id || s.url === e.url) && !app.dismissedEpgUrls.includes(e.url));
+    .filter((e) => (!e.when || e.when(live)) && !app.epgSources.some((s) => s.id === e.id || s.url === e.url) && !app.dismissedEpgUrls.includes(e.url));
   if (!add.length && !extra.length) return;
   app.update((st) => ({
     epgSources: [
       ...st.epgSources,
       ...add.map((x) => ({ id: ONLINE_ID(x.cc), name: `Online guide · ${x.cc}`, kind: 'xmltv-url' as const, url: x.url, enabled: true })),
-      ...extra.map((e) => ({ ...e, kind: 'xmltv-url' as const, enabled: true })),
+      ...extra.map(({ when: _w, ...e }) => ({ ...e, kind: 'xmltv-url' as const, enabled: true })),
     ],
   }));
+}
+
+/**
+ * Guide links that moved or died:
+ *  - an online guide (`online-XX`) with an older link → the current default (or removed when another
+ *    source already loads that link, so it isn't downloaded twice);
+ *  - any source on a retired link (open-epg's old split US files, 404 since 2026-12) → switched off
+ *    with a note, so it stops failing every refresh.
+ */
+function fixRetiredGuides() {
+  const app = useApp.getState();
+  const stale = app.epgSources.filter((e) => /^online-[A-Z]{2}$/.test(e.id) && isOnlineGuideUrl(e.url) && onlineGuideUrl(e.id.slice(7)) && e.url !== onlineGuideUrl(e.id.slice(7)));
+  const dead = app.epgSources.filter((e) => e.enabled && e.url && RETIRED_GUIDE_RE.test(e.url) && !stale.includes(e));
+  if (!stale.length && !dead.length) return;
+  app.update((st) => ({
+    epgSources: st.epgSources.flatMap((e) => {
+      if (stale.some((x) => x.id === e.id)) {
+        const url = onlineGuideUrl(e.id.slice(7))!;
+        return st.epgSources.some((o) => o.id !== e.id && o.url === url) ? [] : [{ ...e, url, error: undefined }];
+      }
+      if (dead.some((x) => x.id === e.id)) return [{ ...e, enabled: false, error: RETIRED_NOTE }];
+      return [e];
+    }),
+  }));
+  setTimeout(() => void loadGuide({ background: true }), 1500);
 }
 
 let lastAutoGuide = 0;
@@ -519,6 +550,18 @@ export function guideStatusText(s: GuideState): string {
   if (s.days) parts.push(`${s.days} day${s.days > 1 ? 's' : ''}`);
   if (s.until && s.until - Date.now() < 6 * 3600_000) parts.push('updating');
   return parts.join(' · ');
+}
+
+/** "Updated 2:14 PM · 79 of 90 channels" (the Refresh guide button's line). */
+export function guideUpdatedText(s: Pick<GuideState, 'ready' | 'loaded' | 'loadedAt' | 'matched' | 'liveChannels'>): string {
+  if (!s.loaded || !s.loadedAt) return s.ready ? 'Not downloaded yet' : 'Opening the guide…';
+  return `Updated ${fmtWhen(s.loadedAt)} · ${fmtCount(s.matched)} of ${fmtCount(s.liveChannels)} channels`;
+}
+
+/** "Refresh guide" pressed: fix/add the online guides first, then download now (shares a running job). */
+export function refreshGuideNow() {
+  ensureOnlineGuide();
+  return loadGuide();
 }
 
 /** "Downloading 34 MB…" / "Parsing 120k programmes…" plus a 0–1 fraction when known. */

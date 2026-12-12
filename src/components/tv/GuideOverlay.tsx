@@ -10,6 +10,7 @@ import { programsFor, TvMark } from './personal';
 import { leftLabel } from './InfoBanner';
 import { guideProgressText, useGuide } from '../../store/guide';
 import { RecordButton, RecordSeriesButton } from './RecordButton';
+import { GuideRefresh } from '../GuideRefresh';
 
 const MIN = 60_000;
 const HALF = 30 * MIN;
@@ -137,6 +138,7 @@ export function GuideOverlay({ rows, currentId, onTune, onClose }: Props) {
           <GuideEmptyLine />
           <p className="tvGuideKeys"><kbd>↑↓←→</kbd> move · <kbd>Enter</kbd> {selLive || !sel ? 'tune' : 'details'} · <kbd>Esc</kbd>/<kbd>G</kbd> close</p>
         </div>
+        <GuideRefresh className="tvGuideRefresh" />
         <button className="icon tvGuideClose" onClick={onClose} aria-label="Close guide"><X /></button>
       </div>
       <div className="tvGuideGrid">

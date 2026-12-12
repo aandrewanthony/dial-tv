@@ -18,15 +18,35 @@ const FILES: Record<string, string> = {
   NG: 'NG1', KE: 'KE1', JM: 'JM1', LT: 'LT1', LV: 'LV1', LU: 'LU1', MT: 'MT1', CY: 'CY1', AL: 'AL1', BA: 'BA1', KZ: 'KZ1',
 };
 
-/** US default (user's pick, 2026-10): open-epg's US file, ~840 channels incl. ESPN / ESPN2 / ESPNU / Big Ten / CBS Sports. */
+/**
+ * The old US default (2026-10): open-epg's split file. open-epg retired its split files in 2026-12
+ * (every unitedstatesN.xml answers 404; only one ~50 MB unitedstates.xml.gz is left), so the US
+ * default is epgshare01's US2 again (cable networks, ~6.9 MB) plus its local-stations file.
+ */
 const OPEN_EPG_US = 'https://www.open-epg.com/files/unitedstates10.xml';
+/** Guide links that are known to be gone for good: switched off (with a note) instead of failing every refresh. */
+export const RETIRED_GUIDE_RE = /^https?:\/\/(?:www\.)?open-epg\.com\/files\/unitedstates\d+\.xml(?:\.gz)?$/i;
+export const RETIRED_NOTE = 'open-epg.com removed this file (404). Dial TV now uses the epgshare01 US guides instead.';
 
-export const onlineGuideUrl = (country: string) => (country === 'US' ? OPEN_EPG_US : FILES[country] ? `${BASE}${FILES[country]}.xml.gz` : undefined);
-export const isOnlineGuideUrl = (url?: string) => !!url && (url.startsWith(BASE) || url === OPEN_EPG_US);
-/** Extra guides that fill gaps in a country's default (open-epg's US file lacks MSG, MASN, PBS…). */
-export const EXTRA_GUIDES: Record<string, { id: string; name: string; url: string }[]> = {
-  US: [{ id: 'online-US-extra', name: 'Online guide · US (extra)', url: `${BASE}US2.xml.gz` }],
+export const onlineGuideUrl = (country: string) => (FILES[country] ? `${BASE}${FILES[country]}.xml.gz` : undefined);
+export const isOnlineGuideUrl = (url?: string) => !!url && (url.startsWith(BASE) || url === OPEN_EPG_US || RETIRED_GUIDE_RE.test(url));
+/** Local stations (call signs, e.g. "NBC 4 New York (WNBC)"): ~60 MB, so only added when the lineup carries locals. */
+export const US_LOCALS = { id: 'online-US-locals', name: 'Online guide · US local stations', url: `${BASE}US_LOCALS1.xml.gz` };
+/** Extra guides that fill gaps in a country's default. `when` decides from the lineup whether it's worth the download. */
+export const EXTRA_GUIDES: Record<string, { id: string; name: string; url: string; when?: (live: Channel[]) => boolean }[]> = {
+  US: [{ ...US_LOCALS, when: (live) => countLocals(live) >= 10 }],
 };
+
+/** Channels named with a US/Canada call sign: "NBC 4 New York (WNBC)", "ABC (WABC-TV)". */
+export function countLocals(channels: Channel[]): number {
+  let n = 0;
+  let seen = 0;
+  for (const c of channels) {
+    if (++seen > 30_000) break;
+    if (/\([KW][A-Z]{2,3}(?:-(?:DT|TV|HD|LD|CD))?\)/.test(c.name)) n++;
+  }
+  return n;
+}
 /** Countries whose online guide is added even when the playlist brings its own guide. */
 export const ALWAYS_ONLINE = new Set(['US']);
 export const ONLINE_ID = (country: string) => `online-${country}`;

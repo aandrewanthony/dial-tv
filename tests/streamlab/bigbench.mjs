@@ -117,7 +117,7 @@ async function main() {
   t = await mark(page);
   w = Date.now();
   await loadBtn.click();
-  await page.waitForFunction(`(document.querySelector('[data-guide-status]')?.textContent || '').startsWith('Guide loaded')`, null, { timeout: 180_000, polling: 50 });
+  await page.waitForFunction(`(document.querySelector('[data-guide-status]')?.textContent || '').startsWith('Updated')`, null, { timeout: 180_000, polling: 50 });
   out.fresh.timeToGuideLoadedMs = Date.now() - w;
   const t2 = await mark(page);
   out.fresh.guideLoadLongTasks = await longTasks(page, t, t2);
