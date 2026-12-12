@@ -1,5 +1,6 @@
 import type { Channel } from '../../types';
 import { getMeta, movieMetaKey, showMetaKey, type VodMeta } from '../../lib/vodMeta';
+import { notable } from '../../lib/imdb';
 import { cleanName, type Library, type Show } from './library';
 
 /**
@@ -77,7 +78,7 @@ export const metaOfMovie = (e: MovieEntry): VodMeta | undefined => getMeta(e.key
 
 /** Counts for the rail: [name, count] sorted by count, then name. */
 export type Facet = [string, number][];
-export interface Facets { genres: Facet; decades: Facet; people: Facet; actors: Facet; groups: Facet }
+export interface Facets { genres: Facet; decades: Facet; people: Facet; actors: Facet; groups: Facet; languages: Facet }
 
 const bump = (m: Map<string, number>, k: string | undefined) => k && m.set(k, (m.get(k) ?? 0) + 1);
 const sorted = (m: Map<string, number>, min = 1, max = Infinity): Facet =>
@@ -89,22 +90,26 @@ export const decadeOf = (y?: number) => (y ? `${Math.floor(y / 10) * 10}s` : und
  * Top lists keep names that appear at least twice (a long tail of one-offs isn't browsable).
  */
 export function facets<T>(items: T[], get: (t: T) => { meta?: VodMeta; year?: number; group: string }, kind: 'movie' | 'series'): Facets {
-  const g = new Map<string, number>(), d = new Map<string, number>(), p = new Map<string, number>(), a = new Map<string, number>(), gr = new Map<string, number>();
+  const g = new Map<string, number>(), d = new Map<string, number>(), p = new Map<string, number>(), a = new Map<string, number>(), gr = new Map<string, number>(), l = new Map<string, number>();
   for (const it of items) {
     const { meta, year, group } = get(it);
     bump(gr, group);
     bump(d, decadeOf(year ?? meta?.year));
     if (!meta?.ok) continue;
     meta.genres?.forEach((x) => bump(g, x));
-    if (kind === 'movie') meta.directors?.forEach((x) => bump(p, x));
+    bump(l, meta.lang);
+    // Directors / actors: only from titles people know (IMDb votes or very well known), the top billing.
+    const known = notable(meta);
+    if (kind === 'movie') { if (known) meta.directors?.slice(0, 2).forEach((x) => bump(p, x)); }
     else bump(p, meta.network);
-    meta.cast?.slice(0, 10).forEach((x) => bump(a, x));
+    if (known) meta.cast?.slice(0, 5).forEach((x) => bump(a, x));
   }
   return {
     genres: sorted(g),
     decades: [...d.entries()].sort((x, y) => y[0].localeCompare(x[0])),
-    people: sorted(p, 2, 60),
-    actors: sorted(a, 2, 80),
+    people: sorted(p, 2, kind === 'movie' ? 25 : 30),
+    actors: sorted(a, 3, 30),
+    languages: sorted(l, 3, 20),
     groups: sorted(gr),
   };
 }

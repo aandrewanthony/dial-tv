@@ -47,6 +47,8 @@ export interface VodMeta {
    * TMDB = vote count / 50. ~20+ is a mainstream release (see isMainstream).
    */
   fame?: number;
+  /** Original language ("English", "Spanish"…), from Wikidata / TVmaze / TMDB. */
+  lang?: string;
 }
 
 /** Well-known, mainstream title (for Home, recommendations and the featured banner). */
@@ -68,6 +70,8 @@ export const showMetaKey = (name: string) => `s|${matchKey(name)}`;
 const RETRY_NO_MATCH = 30 * 86400e3;
 const metas = new Map<string, VodMeta>();
 export const getMeta = (key: string): VodMeta | undefined => metas.get(key);
+/** IMDb ids of every looked-up title (for lib/imdb.ts ratings). */
+export const allImdbIds = () => new Set([...metas.values()].map((m) => m.imdb).filter((x): x is string => !!x && /^tt\d+$/.test(x)));
 
 export interface EnrichStatus {
   movies: { total: number; checked: number; matched: number };
@@ -147,6 +151,7 @@ export function fromTvmaze(name: string, j: J | null): Partial<VodMeta> | null {
     fame: n(j.weight) != null ? Math.round(n(j.weight)! / 3) : undefined,
     runtime: n(j.averageRuntime) ?? n(j.runtime),
     imdb: s((j.externals as J | null)?.imdb),
+    lang: s(j.language),
   };
 }
 
@@ -260,8 +265,9 @@ function needs(key: string, src: string) {
   if (!m) return true;
   if (!m.tried.includes(src)) return true;
   // Films matched before the fame score existed: ask Wikidata once more (it also fills the score).
-  if (src === 'w' && m.ok && m.fame == null && !m.tried.includes('W')) return true;
-  if (src === 'v' && m.ok && m.fame == null && !m.tried.includes('V')) return true;
+  // Matched before the fame / language fields existed: ask once more.
+  if (src === 'w' && m.ok && !m.tried.includes('X')) return true;
+  if (src === 'v' && m.ok && !m.tried.includes('U')) return true;
   if (src === 't' && m.ok && m.fame == null && !m.tried.includes('T')) return true;
   return !m.ok && Date.now() - m.at > RETRY_NO_MATCH;
 }
@@ -362,7 +368,7 @@ async function lookupShow(t: ShowTarget) {
   const j = await getJson(`https://api.tvmaze.com/singlesearch/shows?${new URLSearchParams({ q: t.name, embed: 'cast' })}`);
   save(t.key, 'v', fromTvmaze(t.name, j));
   const m = metas.get(t.key);
-  if (m && !m.tried.includes('V')) m.tried += 'V'; // asked with the popularity score
+  if (m && !m.tried.includes('U')) m.tried += 'U'; // asked with popularity + language
 }
 
 async function lookupItunes(t: MovieTarget) {
@@ -382,7 +388,7 @@ export function labelVariants(title: string): string[] {
 }
 const sparqlStr = (x: string) => `"${x.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, ' ')}"@en`;
 
-interface WdFilm { label: string; years: Set<number>; d: string[]; c: [string, number][]; g: string[]; r?: number; i?: string; wp?: string; sl?: number }
+interface WdFilm { label: string; years: Set<number>; d: string[]; c: [string, number][]; g: string[]; r?: number; i?: string; wp?: string; sl?: number; lang?: string }
 export function parseWikidata(j: J | null): Map<string, WdFilm> {
   const films = new Map<string, WdFilm>();
   for (const b of arr((j?.results as J | undefined)?.bindings)) {
@@ -401,6 +407,7 @@ export function parseWikidata(j: J | null): Map<string, WdFilm> {
     else if (kind === 'g') f.g.push(val);
     else if (kind === 'r') f.r = Math.round(+val) || undefined;
     else if (kind === 'i') f.i = val;
+    else if (kind === 'l') f.lang = f.lang ?? val.replace(/ language$/i, '').replace(/^./, (c) => c.toUpperCase());
     else if (kind === 's') f.sl = Math.max(f.sl ?? 0, +(v('v') ?? 0) || 0);
   }
   return films;
@@ -422,6 +429,7 @@ export function pickWikidata(t: MovieTarget, films: Map<string, WdFilm>): Partia
     cast: cast.slice(0, 15),
     genres: normGenres(f.g),
     fame: f.sl,
+    lang: f.lang,
     runtime: f.r && f.r > 20 && f.r < 400 ? f.r : undefined,
     imdb: f.i,
     wp: f.wp,
@@ -432,7 +440,7 @@ export function wikidataUrl(ts: MovieTarget[]): string {
   const vals = [...new Set(ts.flatMap((t) => labelVariants(t.title)))].map(sparqlStr).join(' ');
   const q = `SELECT ?film ?t ?k ?v ?vLabel ?sl WHERE { VALUES ?t { ${vals} } ?film rdfs:label ?t; wdt:P31 ?type. VALUES ?type { ${WD_TYPES} }
 { ?film wdt:P577 ?v. BIND("y" AS ?k) } UNION { ?film wdt:P57 ?v. BIND("d" AS ?k) } UNION { ?film wdt:P161 ?v. BIND("c" AS ?k) OPTIONAL { ?v wikibase:sitelinks ?sl } }
-UNION { ?film wikibase:sitelinks ?v. BIND("s" AS ?k) } UNION { ?film wdt:P136 ?v. BIND("g" AS ?k) } UNION { ?v schema:about ?film; schema:isPartOf <https://en.wikipedia.org/>. BIND("p" AS ?k) } UNION { ?film wdt:P2047 ?v. BIND("r" AS ?k) } UNION { ?film wdt:P345 ?v. BIND("i" AS ?k) }
+UNION { ?film wikibase:sitelinks ?v. BIND("s" AS ?k) } UNION { ?film wdt:P364 ?v. BIND("l" AS ?k) } UNION { ?film wdt:P136 ?v. BIND("g" AS ?k) } UNION { ?v schema:about ?film; schema:isPartOf <https://en.wikipedia.org/>. BIND("p" AS ?k) } UNION { ?film wdt:P2047 ?v. BIND("r" AS ?k) } UNION { ?film wdt:P345 ?v. BIND("i" AS ?k) }
 SERVICE wikibase:label { bd:serviceParam wikibase:language "en". } }`;
   return `https://query.wikidata.org/sparql?${new URLSearchParams({ query: q, format: 'json' })}`;
 }
@@ -443,7 +451,7 @@ async function lookupWikidata(ts: MovieTarget[]) {
   for (const t of ts) {
     save(t.key, 'w', pickWikidata(t, films));
     const m = metas.get(t.key);
-    if (m && !m.tried.includes('W')) m.tried += 'W'; // asked with the fame score (never re-asked for it)
+    if (m && !m.tried.includes('X')) m.tried += 'X'; // asked with fame + language (never re-asked for them)
   }
 }
 
@@ -514,6 +522,7 @@ async function lookupTmdbInner(t: MovieTarget) {
     rated,
     score: n(d.vote_count) && n(d.vote_count)! >= 5 ? n(d.vote_average) : undefined,
     fame: n(d.vote_count) != null ? Math.round(n(d.vote_count)! / 50) : undefined,
+    lang: s(d.original_language) ? (new Intl.DisplayNames(['en'], { type: 'language' }).of(s(d.original_language)!) ?? undefined) : undefined,
     runtime: n(d.runtime) || undefined,
     poster: s(d.poster_path) ? `${TMDB_IMG}w500${s(d.poster_path)}` : undefined,
     backdrop: s(d.backdrop_path) ? `${TMDB_IMG}w1280${s(d.backdrop_path)}` : undefined,
@@ -592,7 +601,7 @@ function start() {
         if (ts.length === 1) {
           save(ts[0].key, 'w', null);
           const m = metas.get(ts[0].key);
-          if (m && !m.tried.includes('W')) m.tried += 'W'; // don't ask about this title again
+          if (m && !m.tried.includes('X')) m.tried += 'X'; // don't ask about this title again
           return true;
         }
         wdBatch = Math.max(1, Math.floor(ts.length / 2));

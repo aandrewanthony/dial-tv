@@ -1,6 +1,6 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
-  Bookmark, CalendarRange, Clapperboard, Clock3, Drama, FolderOpen, History, LayoutGrid, Megaphone, Search, Settings2, Sparkles, Tv, User, X, House, Play, Info,
+  Bookmark, CalendarRange, Clapperboard, Clock3, Drama, FolderOpen, History, LayoutGrid, Megaphone, Search, Settings2, Sparkles, Tv, User, X, House, Play, Info, Languages,
 } from 'lucide-react';
 import { useApp } from '../store/app';
 import { useTv, type VodProgress } from '../store/tv';
@@ -14,10 +14,11 @@ import { buildIndex, decadeOf, facets, type Facet, type MovieEntry } from '../co
 import { GroupRail, type RailItem } from '../components/channels/GroupRail';
 import { MetaSettings, enrichLine } from '../components/tv/MetaSettings';
 import { Modal } from '../components/ui';
-import { getMeta, isMainstream, loadMeta, prioritize, setTargets, useVodMeta, type VodMeta } from '../lib/vodMeta';
+import { allImdbIds, getMeta, loadMeta, prioritize, setTargets, useVodMeta, type VodMeta } from '../lib/vodMeta';
+import { ensureImdb, relevance, useImdb } from '../lib/imdb';
 
 type Tab = 'movies' | 'series';
-type Sort = 'recent' | 'az' | 'year' | 'rating';
+type Sort = 'popular' | 'recent' | 'az' | 'year' | 'rating';
 const collator = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
 const RECENT = 500;
 
@@ -47,14 +48,18 @@ function Library({ initial }: { initial?: string }) {
   const [rail, setRail] = useState(() => initial?.replace(/^(movies|series):/, '') || 'home');
   const [q, setQ] = useState('');
   const query = useDeferredValue(q.trim().toLowerCase());
-  const [sort, setSort] = useState<Sort>('recent');
-  // Well-known titles only (default): the provider's library is mostly obscure filler; search still finds everything.
-  const [knownOnly, setKnownOnly] = useState(() => { try { return localStorage.getItem('dialtv.vodAll') !== '1'; } catch { return true; } });
-  const toggleKnown = () => setKnownOnly((v) => { try { localStorage.setItem('dialtv.vodAll', v ? '1' : '0'); } catch { /* */ } return !v; });
+  // Most popular first (IMDb votes), so the mainstream titles lead and everything else follows.
+  const [sort, setSort] = useState<Sort>('popular');
+  const imdbVersion = useImdb((s) => s.version);
+  // IMDb ratings for the ids found so far (downloaded about weekly; re-checked as lookups find more).
+  useEffect(() => {
+    const t = setTimeout(() => void ensureImdb(allImdbIds()), 3000);
+    return () => clearTimeout(t);
+  }, [metaVersion]);
   const [openMovie, setOpenMovie] = useState<MovieEntry | null>(null);
   const [openShow, setOpenShow] = useState<Show | null>(null);
   const [collapsed, setCollapsed] = useState(false);
-  const [folds, setFolds] = useState<Set<string>>(() => new Set(['sec:groups']));
+  const [folds, setFolds] = useState<Set<string>>(() => new Set(['sec:groups', 'sec:langs']));
   const [settingsOpen, setSettingsOpen] = useState(false);
 
   // Look titles up in the background (once per library), newest first.
@@ -93,6 +98,7 @@ function Library({ initial }: { initial?: string }) {
       case 'person': return tab === 'movies' ? !!m?.directors?.includes(railValue) : m?.network === railValue;
       case 'actor': return !!m?.cast?.includes(railValue);
       case 'group': return group === railValue;
+      case 'lang': return m?.lang === railValue;
       default: return true;
     }
   };
@@ -116,14 +122,14 @@ function Library({ initial }: { initial?: string }) {
     } else if (railKind === 'recent') return [...idx.movies].sort((a, b) => a.order - b.order).slice(0, RECENT);
     else if (railKind === 'mylist') out = idx.movies.filter((e) => e.versions.some((v) => favSet.has(v.id)));
     else out = railKind === 'all' ? idx.movies : idx.movies.filter((e) => metaMatches(getMeta(e.key), e.year, e.group));
-    if (!query && knownOnly && railKind !== 'mylist') out = out.filter((e) => isMainstream(getMeta(e.key)));
     const score = (e: MovieEntry) => getMeta(e.key)?.score ?? -1;
-    if (sort === 'az') out = [...out].sort((a, b) => collator.compare(a.title, b.title));
+    if (sort === 'popular') out = [...out].sort((a, b) => relevance(getMeta(b.key), b.title) - relevance(getMeta(a.key), a.title) || a.order - b.order);
+    else if (sort === 'az') out = [...out].sort((a, b) => collator.compare(a.title, b.title));
     else if (sort === 'year') out = [...out].sort((a, b) => (b.year ?? 0) - (a.year ?? 0) || a.order - b.order);
     else if (sort === 'rating') out = [...out].sort((a, b) => score(b) - score(a) || a.order - b.order);
     else out = [...out].sort((a, b) => a.order - b.order);
     return out;
-  }, [tab, idx, query, railKind, railValue, sort, progress, favSet, metaVersion, knownOnly]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [tab, idx, query, railKind, railValue, sort, progress, favSet, metaVersion, imdbVersion]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const showLastAt = useCallback((s: Show) => Math.max(0, ...s.episodes.map((e) => progress[e.id]?.at ?? 0)), [progress]);
   const shows = useMemo(() => {
@@ -134,14 +140,14 @@ function Library({ initial }: { initial?: string }) {
     else if (railKind === 'recent') return [...lib.shows].sort((a, b) => a.order - b.order).slice(0, RECENT);
     else if (railKind === 'mylist') out = lib.shows.filter((s) => favSet.has(s.key));
     else out = railKind === 'all' ? lib.shows : lib.shows.filter((s) => { const m = showMeta(s); return metaMatches(m, showYear(s, m), s.group); });
-    if (!query && knownOnly && railKind !== 'mylist') out = out.filter((s) => isMainstream(showMeta(s)));
     const score = (s: Show) => showMeta(s)?.score ?? -1;
-    if (sort === 'az') out = [...out].sort((a, b) => collator.compare(a.name, b.name));
+    if (sort === 'popular') out = [...out].sort((a, b) => relevance(showMeta(b), b.name) - relevance(showMeta(a), a.name) || a.order - b.order);
+    else if (sort === 'az') out = [...out].sort((a, b) => collator.compare(a.name, b.name));
     else if (sort === 'year') out = [...out].sort((a, b) => (showYear(b, showMeta(b)) ?? 0) - (showYear(a, showMeta(a)) ?? 0) || a.order - b.order);
     else if (sort === 'rating') out = [...out].sort((a, b) => score(b) - score(a) || a.order - b.order);
     else out = [...out].sort((a, b) => a.order - b.order);
     return out;
-  }, [tab, lib, query, railKind, railValue, sort, progress, favSet, showMeta, showLastAt, metaVersion, knownOnly]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [tab, lib, query, railKind, railValue, sort, progress, favSet, showMeta, showLastAt, metaVersion, imdbVersion]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ---------- rail ----------
   const continueCount = useMemo(() => (tab === 'movies'
@@ -179,6 +185,7 @@ function Library({ initial }: { initial?: string }) {
     section('sec:decades', 'DECADES', fx.decades, 'decade', <CalendarRange />, false);
     section('sec:people', tab === 'movies' ? 'DIRECTORS' : 'NETWORKS', fx.people, 'person', tab === 'movies' ? <Megaphone /> : <Tv />, building);
     section('sec:actors', 'ACTORS', fx.actors, 'actor', <User />, building);
+    section('sec:langs', 'LANGUAGES', fx.languages, 'lang', <Languages />, building);
     // Provider categories: only useful when a category holds more than one title.
     section('sec:groups', 'PLAYLIST CATEGORIES', fx.groups.filter(([, c]) => c > 1).slice(0, 80), 'group', <FolderOpen />, false);
     return items;
@@ -273,10 +280,8 @@ function Library({ initial }: { initial?: string }) {
               <input className="field small" placeholder={tab === 'movies' ? 'Title, director or actor' : 'Show, network or actor'} value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search library" />
               {q && <button className="icon" onClick={() => setQ('')} aria-label="Clear search"><X /></button>}
             </label>
-            <button className={`ghost knownToggle ${knownOnly ? 'on' : ''}`} aria-pressed={knownOnly} onClick={toggleKnown} title={knownOnly ? 'Showing well-known titles. Click to show everything in your playlist.' : 'Showing everything. Click to show well-known titles only.'}>
-              {knownOnly ? <><Sparkles /> Well-known</> : <><LayoutGrid /> Everything</>}
-            </button>
             <select className="field small" value={sort} onChange={(e) => setSort(e.target.value as Sort)} aria-label="Sort" disabled={!sortable} title={sortable ? 'Sort' : 'This list has its own order'}>
+              <option value="popular">Most popular</option>
               <option value="recent">Recently added</option>
               <option value="az">Title A–Z</option>
               <option value="year">Year</option>
@@ -291,7 +296,6 @@ function Library({ initial }: { initial?: string }) {
               progress={progress}
               movies={idx.movies}
               shows={lib.shows}
-              knownOnly={knownOnly}
               genres={fx.genres}
               people={fx.people}
               showMeta={showMeta}
@@ -359,9 +363,8 @@ const ROW = 30;
  * watching, Recently added, and one row per top genre (series: networks too). "See all" opens the
  * full grid for that row in the side list.
  */
-function LibraryHome({ tab, lib, progress, movies, shows, knownOnly, genres, people, showMeta, movieCard, showCard, onMore, onOpenMovie, onOpenShow }: {
+function LibraryHome({ tab, lib, progress, movies, shows, genres, people, showMeta, movieCard, showCard, onMore, onOpenMovie, onOpenShow }: {
   tab: Tab;
-  knownOnly: boolean;
   lib: ReturnType<typeof buildLibrary>;
   progress: Record<string, VodProgress>;
   movies: MovieEntry[];
@@ -375,8 +378,17 @@ function LibraryHome({ tab, lib, progress, movies, shows, knownOnly, genres, peo
   onOpenMovie: (e: MovieEntry) => void;
   onOpenShow: (s: Show) => void;
 }) {
-  const recentMovies = useMemo(() => [...movies].filter((e) => !knownOnly || isMainstream(getMeta(e.key))).sort((a, b) => a.order - b.order), [movies, knownOnly]); // eslint-disable-line react-hooks/exhaustive-deps
-  const recentShows = useMemo(() => [...shows].filter((s) => !knownOnly || isMainstream(showMeta(s))).sort((a, b) => a.order - b.order), [shows, knownOnly, showMeta]);
+  const imdbVersion = useImdb((s) => s.version);
+  const relM = (e: MovieEntry) => relevance(getMeta(e.key), e.title);
+  const relS = (s: Show) => relevance(showMeta(s), s.name);
+  // Everything is here; lists lead with the most relevant (popular on IMDb) titles.
+  const recentMovies = useMemo(() => [...movies].sort((a, b) => a.order - b.order), [movies]);
+  const recentShows = useMemo(() => [...shows].sort((a, b) => a.order - b.order), [shows]);
+  const popularMovies = useMemo(() => [...movies].sort((a, b) => relM(b) - relM(a) || a.order - b.order), [movies, imdbVersion]); // eslint-disable-line react-hooks/exhaustive-deps
+  const popularShows = useMemo(() => [...shows].sort((a, b) => relS(b) - relS(a) || a.order - b.order), [shows, imdbVersion, showMeta]); // eslint-disable-line react-hooks/exhaustive-deps
+  // "Recently added", mixed: the newest few hundred, the relevant ones first.
+  const freshMovies = useMemo(() => recentMovies.slice(0, 400).sort((a, b) => relM(b) - relM(a) || a.order - b.order), [recentMovies, imdbVersion]); // eslint-disable-line react-hooks/exhaustive-deps
+  const freshShows = useMemo(() => recentShows.slice(0, 400).sort((a, b) => relS(b) - relS(a) || a.order - b.order), [recentShows, imdbVersion, showMeta]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Recommended: titles like the ones you watched (same director, genres, actors), well-known first;
   // with no history yet, the most famous titles in the library.
@@ -395,48 +407,52 @@ function LibraryHome({ tab, lib, progress, movies, shows, knownOnly, genres, peo
     }
     const score = (m: VodMeta | undefined) => {
       if (!m) return -1;
-      let sc = Math.min(40, m.fame ?? 0) / 4 + (m.score ?? 0) / 2;
+      let sc = relevance(m) / 3;
       for (const x of m.genres ?? []) sc += (g.get(x) ?? 0) * 2;
       for (const x of m.directors ?? []) sc += (d.get(x) ?? 0) * 5;
       for (const x of (m.cast ?? []).slice(0, 8)) sc += c.get(x) ?? 0;
       return sc;
     };
     if (tab === 'movies') {
-      return recentMovies.filter((e) => !e.versions.some((v) => seen.has(v.id) || progress[v.id]?.watched)).map((e) => ({ e, sc: score(getMeta(e.key)) }))
+      return popularMovies.slice(0, 2000).filter((e) => !e.versions.some((v) => seen.has(v.id) || progress[v.id]?.watched)).map((e) => ({ e, sc: score(getMeta(e.key)) }))
         .sort((a, b) => b.sc - a.sc).slice(0, ROW).map((x) => x.e);
     }
-    return recentShows.filter((s) => !seen.has(s.key)).map((s) => ({ s, sc: score(showMeta(s)) })).sort((a, b) => b.sc - a.sc).slice(0, ROW).map((x) => x.s);
-  }, [tab, progress, lib, movies, recentMovies, recentShows, showMeta]);
+    return popularShows.slice(0, 1500).filter((s) => !seen.has(s.key)).map((s) => ({ s, sc: score(showMeta(s)) })).sort((a, b) => b.sc - a.sc).slice(0, ROW).map((x) => x.s);
+  }, [tab, progress, lib, movies, popularMovies, popularShows, showMeta]);
   const hasHistory = Object.values(progress).some((p) => p.pos > 60 || p.watched);
 
   // Featured: the newest title that has artwork and a plot (falls back to the newest one).
   const featured = useMemo(() => {
     if (tab === 'movies') {
-      const e = [...(recommended as MovieEntry[]), ...recentMovies.slice(0, 300)].find((x) => { const m = getMeta(x.key); return (m?.backdrop || m?.poster) && m?.plot; }) ?? recentMovies[0];
+      const e = [...(recommended as MovieEntry[]), ...freshMovies.slice(0, 60)].find((x) => { const m = getMeta(x.key); return (m?.backdrop || m?.poster) && m?.plot; }) ?? recentMovies[0];
       return e ? { kind: 'movie' as const, e, m: getMeta(e.key) } : undefined;
     }
-    const s = [...(recommended as Show[]), ...recentShows.slice(0, 300)].find((x) => { const m = showMeta(x); return (m?.backdrop || m?.poster || x.logo) && m?.plot; }) ?? recentShows[0];
+    const s = [...(recommended as Show[]), ...freshShows.slice(0, 60)].find((x) => { const m = showMeta(x); return (m?.backdrop || m?.poster || x.logo) && m?.plot; }) ?? recentShows[0];
     return s ? { kind: 'show' as const, s, m: showMeta(s) } : undefined;
-  }, [tab, recentMovies, recentShows, showMeta, recommended]);
+  }, [tab, freshMovies, freshShows, showMeta, recommended]);
 
   const rows: { title: string; more: string; items: ReactNode[] }[] = [];
   const recTitle = hasHistory ? 'Recommended for you' : tab === 'movies' ? 'Popular movies' : 'Popular shows';
   if (tab === 'movies') {
     if (recommended.length >= 3) rows.push({ title: recTitle, more: 'all', items: (recommended as MovieEntry[]).map((e) => <div key={e.key}>{movieCard(e)}</div>) });
-    rows.push({ title: 'Recently added', more: 'recent', items: recentMovies.slice(0, ROW).map((e) => <div key={e.key}>{movieCard(e)}</div>) });
+    if (hasHistory) rows.push({ title: 'Popular movies', more: 'all', items: popularMovies.slice(0, ROW).map((e) => <div key={e.key}>{movieCard(e)}</div>) });
+    rows.push({ title: 'Recently added', more: 'recent', items: freshMovies.slice(0, ROW).map((e) => <div key={e.key}>{movieCard(e)}</div>) });
+    const top = popularMovies.filter((e) => { const m = getMeta(e.key); const r = m?.imdb ? useImdb.getState().ratings.get(m.imdb) : undefined; return !!r && r.r >= 7.3 && r.v >= 25000; }).sort((a, b) => (useImdb.getState().ratings.get(getMeta(b.key)!.imdb!)!.r) - (useImdb.getState().ratings.get(getMeta(a.key)!.imdb!)!.r)).slice(0, ROW);
+    if (top.length >= 3) rows.push({ title: 'Top rated on IMDb', more: 'all', items: top.map((e) => <div key={e.key}>{movieCard(e)}</div>) });
     for (const [g] of genres.slice(0, 8)) {
-      const items = recentMovies.filter((e) => getMeta(e.key)?.genres?.includes(g)).slice(0, ROW);
+      const items = popularMovies.filter((e) => getMeta(e.key)?.genres?.includes(g)).slice(0, ROW);
       if (items.length >= 3) rows.push({ title: g, more: `genre:${g}`, items: items.map((e) => <div key={e.key}>{movieCard(e)}</div>) });
     }
   } else {
     if (recommended.length >= 3) rows.push({ title: recTitle, more: 'all', items: (recommended as Show[]).map((s) => <div key={s.key}>{showCard(s)}</div>) });
-    rows.push({ title: 'Recently added', more: 'recent', items: recentShows.slice(0, ROW).map((s) => <div key={s.key}>{showCard(s)}</div>) });
+    if (hasHistory) rows.push({ title: 'Popular shows', more: 'all', items: popularShows.slice(0, ROW).map((s) => <div key={s.key}>{showCard(s)}</div>) });
+    rows.push({ title: 'Recently added', more: 'recent', items: freshShows.slice(0, ROW).map((s) => <div key={s.key}>{showCard(s)}</div>) });
     for (const [n] of people.slice(0, 4)) {
-      const items = recentShows.filter((s) => showMeta(s)?.network === n).slice(0, ROW);
+      const items = popularShows.filter((s) => showMeta(s)?.network === n).slice(0, ROW);
       if (items.length >= 3) rows.push({ title: `On ${n}`, more: `person:${n}`, items: items.map((s) => <div key={s.key}>{showCard(s)}</div>) });
     }
     for (const [g] of genres.slice(0, 6)) {
-      const items = recentShows.filter((s) => showMeta(s)?.genres?.includes(g)).slice(0, ROW);
+      const items = popularShows.filter((s) => showMeta(s)?.genres?.includes(g)).slice(0, ROW);
       if (items.length >= 3) rows.push({ title: g, more: `genre:${g}`, items: items.map((s) => <div key={s.key}>{showCard(s)}</div>) });
     }
   }
@@ -470,7 +486,7 @@ function LibraryHome({ tab, lib, progress, movies, shows, knownOnly, genres, peo
           <div className="tvRow libRow">{r.items}</div>
         </section>
       ))}
-      {rows.length <= 1 && <p className="muted small">{knownOnly ? 'Showing well-known titles only. They appear here as details are looked up in the background, or switch to Everything above.' : 'Genre rows appear as movie and show details are looked up.'}</p>}
+      {rows.length <= 1 && <p className="muted small">Genre rows appear as movie and show details are looked up.</p>}
     </div>
   );
 }

@@ -1407,3 +1407,11 @@ html.tv .chMenu button:focus { background: #1a1e28; }
 html.tv .toast { font-size: 15px; }
 /* Hover-only affordances never show on a remote; keep them visible when focused instead. */
 html.tv .lineupRow:focus .lnStar, html.tv .lineupRow:focus .lnMore { opacity: 1; }
+
+/* IMDb rating + link in movie / show details */
+.tvImdb { display: inline-flex; align-items: center; gap: 5px; margin-left: 10px; font-weight: 700; }
+.tvImdb b { background: #f5c518; color: #000; font: 800 10.5px/1 Inter, sans-serif; padding: 3px 5px; border-radius: 3px; }
+.tvImdb small { color: var(--muted); font-weight: 500; }
+.tvImdbLink { margin-left: 10px; font-size: 12px; color: var(--accent); text-decoration: none; }
+.tvImdbLink:hover { text-decoration: underline; }
+.tvLang { margin-left: 10px; font: 700 10px var(--mono); letter-spacing: .06em; text-transform: uppercase; color: var(--muted); border: 1px solid var(--line2); border-radius: 4px; padding: 1px 6px; }

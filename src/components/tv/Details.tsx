@@ -4,6 +4,7 @@ import type { Channel } from '../../types';
 import { Modal } from '../ui';
 import { markWatched, toggleIn, useTv, type VodProgress } from '../../store/tv';
 import { getMeta, useVodMeta, type VodMeta } from '../../lib/vodMeta';
+import { imdbUrl, useImdb } from '../../lib/imdb';
 import { episodeName, epLabel, type Show } from './library';
 import { preferredVersion, versionLabel, type MovieEntry } from './vodIndex';
 import { Poster, fmtDur } from './Poster';
@@ -16,9 +17,12 @@ export type DetailFilter = { kind: 'genre' | 'person' | 'actor'; value: string }
 
 const runtime = (min?: number) => (min ? (min >= 60 ? `${Math.floor(min / 60)} h ${min % 60 ? `${min % 60} min` : ''}`.trim() : `${min} min`) : undefined);
 
+const fmtVotes = (v: number) => (v >= 1e6 ? `${(v / 1e6).toFixed(1)}M` : v >= 1e3 ? `${Math.round(v / 1e3)}k` : String(v));
+
 /** Year · runtime · rating · score line, genres, people and plot from the looked-up details. */
 function MetaBlock({ meta, kind, onFilter, extra }: { meta?: VodMeta; kind: 'movie' | 'series'; onFilter?: (f: DetailFilter) => void; extra?: (string | undefined)[] }) {
   useVodMeta((s) => s.version); // re-render as details arrive
+  const ir = useImdb((s) => (meta?.imdb ? s.ratings.get(meta.imdb) : undefined));
   const link = (f: DetailFilter) => (onFilter ? (
     <button key={f.value} className="link tvMetaLink" onClick={() => onFilter(f)}>{f.value}</button>
   ) : <span key={f.value}>{f.value}</span>);
@@ -28,7 +32,11 @@ function MetaBlock({ meta, kind, onFilter, extra }: { meta?: VodMeta; kind: 'mov
     <>
       <p className="tvDetailsMeta">
         {line.join(' · ')}
-        {meta?.score ? <span className="tvScore"><Star /> {meta.score.toFixed(1)}</span> : null}
+        {ir ? (
+          <span className="tvImdb" title={`${ir.v.toLocaleString()} IMDb votes`}><b>IMDb</b> {ir.r.toFixed(1)} <small>({fmtVotes(ir.v)})</small></span>
+        ) : meta?.score ? <span className="tvScore"><Star /> {meta.score.toFixed(1)}</span> : null}
+        {meta?.imdb && <a className="tvImdbLink" href={imdbUrl(meta.imdb)} target="_blank" rel="noreferrer">View on IMDb ↗</a>}
+        {meta?.lang && !/^english/i.test(meta.lang) && <span className="tvLang">{meta.lang}</span>}
       </p>
       {!!meta?.genres?.length && <div className="tvGenres">{meta.genres.map((g) => (onFilter ? <button key={g} className="tvGenre" onClick={() => onFilter({ kind: 'genre', value: g })}>{g}</button> : <span key={g} className="tvGenre">{g}</span>))}</div>}
       {meta?.plot && <p className="tvPlot">{meta.plot}</p>}
