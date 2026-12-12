@@ -13,6 +13,7 @@ import { decoderOptions, gateOptions, hlsConfig, hlsGateOptions, levelLimits, ma
 import { bufferedAhead, bufferedEnd, createGate, type Gate } from './gate';
 import VodControls from './VodControls';
 import { holdPlayback, reportStreamOk } from '../lib/deadChecker';
+import { isTv } from '../lib/tv';
 import LiveDvrBar, { type LiveWindow } from './LiveDvrBar';
 
 export interface PlayerHandle {
@@ -919,6 +920,8 @@ const Player = forwardRef<PlayerHandle, Props>(function Player({ channel, muted:
       data-status={status}
       data-vod={vodActive ? '1' : undefined}
       data-timeshift={tsActive ? '1' : undefined}
+      // TV mode: the D-pad can focus the player (up/down zap, Enter shows the info banner).
+      tabIndex={isTv() && !compact ? 0 : undefined}
       onMouseMove={() => setChrome(true)}
       onClick={onActivate}
     >

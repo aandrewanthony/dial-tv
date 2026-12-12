@@ -1365,3 +1365,25 @@ button.link.tvMetaLink:hover { color: var(--accent); text-decoration-color: var(
   .vodRail { position: static; max-height: none; }
   .tvHeroBg { display: none; }
 }
+
+/* ── TV mode (Fire TV / Android TV shell, or ?tv=1): 10-foot overrides. Keep at the end. ── */
+html.tv { cursor: none; scrollbar-width: none; }
+html.tv ::-webkit-scrollbar { display: none; }
+html.tv body { font-size: 15px; }
+html.tv kbd, html.tv .navBottom, html.tv .searchBtn kbd { display: none; }
+html.tv :focus { outline: 4px solid var(--accent); outline-offset: 3px; box-shadow: 0 0 0 9px #ff4d4d33; border-radius: 8px; transition: outline-offset .12s, box-shadow .12s; }
+html.tv :focus:not(:focus-visible) { outline: 4px solid var(--accent); }
+html.tv input:focus, html.tv select:focus, html.tv textarea:focus { outline-offset: 1px; }
+html.tv .player:focus { outline: 4px solid var(--accent); outline-offset: -4px; box-shadow: none; border-radius: 0; }
+html.tv .tvCard:focus { outline: none; box-shadow: none; }
+html.tv .tvCard:focus .tvPoster { border-color: var(--accent); box-shadow: 0 0 0 4px var(--accent), 0 12px 32px #000c; transform: scale(1.04); }
+html.tv .nav > button { font-size: 12.5px; padding: 12px 12px; }
+html.tv .nav > button:focus { background: #1a1e28; color: #fff; outline-offset: -2px; }
+html.tv .lineupList > button.lineupRow:focus { outline-offset: -3px; background: #1a1e28; }
+html.tv .gRow button:focus { outline-offset: -3px; z-index: 3; position: relative; }
+html.tv .chips > button:focus, html.tv .sectionSwitch > button:focus { outline-offset: 2px; }
+html.tv .modal :focus, html.tv .drawer :focus, html.tv .chMenu :focus { outline-offset: 1px; }
+html.tv .chMenu button:focus { background: #1a1e28; }
+html.tv .toast { font-size: 15px; }
+/* Hover-only affordances never show on a remote; keep them visible when focused instead. */
+html.tv .lineupRow:focus .lnStar, html.tv .lineupRow:focus .lnMore { opacity: 1; }

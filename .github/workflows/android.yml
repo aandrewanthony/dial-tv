@@ -1,0 +1,66 @@
+name: Android TV app
+# Builds the Fire TV / Android TV / Google TV APK (one APK for all; sideloaded). Manual only:
+# Actions -> Android TV app -> Run workflow. ~5-8 Linux minutes.
+# Signing: secrets ANDROID_KEYSTORE_B64 (base64 of a .jks), ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS,
+# ANDROID_KEY_PASSWORD. Without them the APK is signed with a throwaway debug key: fine for a first test,
+# but a later APK signed with a different key won't install over it (uninstall first).
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+      - run: npm run build
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "17" }
+      - uses: android-actions/setup-android@v3
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: "8.10.2" }
+      - name: Signing key
+        id: key
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
+            echo "path=$RUNNER_TEMP/release.jks" >> "$GITHUB_OUTPUT"
+            echo "Signing with the release keystore from secrets."
+          else
+            echo "path=" >> "$GITHUB_OUTPUT"
+            echo "::warning::ANDROID_KEYSTORE_B64 not set: signing with a debug key (test build; updates need the same key)."
+          fi
+      - name: Build APK
+        env:
+          DIALTV_KEYSTORE: ${{ steps.key.outputs.path }}
+          DIALTV_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          DIALTV_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          DIALTV_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: gradle -p android --no-daemon assembleRelease -PversionCode=${{ github.run_number }}
+      - name: Name the APK
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          mkdir -p out
+          cp android/app/build/outputs/apk/release/app-release.apk "out/Dial-TV-$VERSION-androidtv.apk"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          APKSIGNER=$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          "$APKSIGNER" verify --print-certs "out/Dial-TV-$VERSION-androidtv.apk" | head -5 || true
+          ls -la out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Dial-TV-${{ env.VERSION }}-androidtv.apk
+          path: out/*.apk
+      - name: Clean up the keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/release.jks"
