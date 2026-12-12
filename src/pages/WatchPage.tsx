@@ -469,26 +469,7 @@ export default function WatchPage({ mode = 'tv' }: { mode?: 'tv' | 'sports' }) {
           ))}
         </nav>
       )}
-      {mode === 'sports' && [...sports.values()].some((b) => b.ids.length) && (
-        <nav className="sportBar" aria-label="Sports">
-          <button className={`sportTab live ${rail === 'sport:live' ? 'on' : ''}`} aria-pressed={rail === 'sport:live'} onClick={() => pickRail('sport:live')}>
-            <span className="sportIcon" aria-hidden>🔴</span><span><b>On now</b><small>{liveSportIds.length} live</small></span>
-          </button>
-          {SPORTS.filter((sp) => sports.get(sp.key)!.ids.length).map((sp) => {
-            const b = sports.get(sp.key)!;
-            const key = `sport:${sp.key}`;
-            return (
-              <button key={sp.key} className={`sportTab ${rail === key ? 'on' : ''}`} aria-pressed={rail === key} onClick={() => pickRail(key)}>
-                <span className="sportIcon" aria-hidden>{sp.icon}</span>
-                <span><b>{sp.label}</b><small>{b.live.size ? <em>{b.live.size} live</em> : null}{b.live.size ? ' · ' : ''}{b.ids.length - b.idle || b.ids.length}</small></span>
-              </button>
-            );
-          })}
-          <button className={`sportTab all ${rail === 'sport:any' ? 'on' : ''}`} aria-pressed={rail === 'sport:any'} onClick={() => pickRail('sport:any')}>
-            <span className="sportIcon" aria-hidden>🏆</span><span><b>All sports</b><small>{allSportIds.length.toLocaleString()}</small></span>
-          </button>
-        </nav>
-      )}
+      {/* Sports are browsed in the side list; the tabs above pick All / Pro / College / Racing / More. */}
 
       <div className={`lineup ${railCollapsed ? 'railCollapsed' : ''}`}>
         <GroupRail

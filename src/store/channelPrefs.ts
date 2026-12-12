@@ -26,6 +26,8 @@ export interface ChannelPrefs extends OrgPrefs {
   sportsRail: string;
   /** Dial TV Sports tab: all / pro / college / racing / more. */
   sportsTab: 'all' | 'pro' | 'college' | 'racing' | 'more';
+  /** Guide category filter ('' = the default regular-TV category, '*' = all categories). */
+  guideGroup: string;
   /** Rail folds the user opened/closed: country code (or '~sports') → open. Unset = default. */
   railFolds: Record<string, boolean>;
   /** Guide: sport filter ('' = everything, 'any' = all sports, or a sport key) and row order. */
@@ -50,6 +52,7 @@ export const DEFAULT_CHANNEL_PREFS: ChannelPrefs = {
   railGroup: 'all',
   sportsRail: 'sport:live',
   sportsTab: 'all',
+  guideGroup: '',
   railFolds: {},
   guideSport: '',
   guideSort: 'lineup',

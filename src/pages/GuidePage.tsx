@@ -70,7 +70,17 @@ export default function GuidePage() {
   // "Sports on now first" order falls back to channel order.
   const sort = useChannelPrefs((s) => (s.guideSort === 'name' ? 'name' : 'lineup'));
   const [favOnly, setFavOnly] = useState(false);
-  const [group, setGroup] = useState('');
+  // Opens on a regular-TV category (USA Premium if the provider has it), not the sports feeds.
+  // The choice is remembered; "*" = all categories.
+  const savedGroup = useChannelPrefs((s) => s.guideGroup);
+  const defaultGroup = useMemo(() => {
+    const regular = (n: string) => !/sport|nfl|nba|mlb|nhl|ncaa|espn|mls|golf|ppv|\bf1\b|b1g|big ten|flo|dazn|nascar|ufc|wwe|racing|soccer|futbol|league|plus/i.test(n);
+    return (categories.find((c) => /premium/i.test(c.name) && regular(c.name.replace(/premium/i, '')))
+      ?? categories.find((c) => regular(c.name))
+      ?? categories[0])?.name ?? '';
+  }, [categories]);
+  const group = savedGroup === '*' ? '' : savedGroup && categories.some((c) => c.name === savedGroup) ? savedGroup : defaultGroup;
+  const setGroup = (g: string) => setChannelPrefs({ guideGroup: g || '*' });
   const [q, setQ] = useState('');
   const scrollRef = useRef<HTMLDivElement>(null);
   const [view, setView] = useState({ left: 0, width: 1200 });

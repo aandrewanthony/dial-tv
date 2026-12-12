@@ -46,8 +46,8 @@ const NAV: Record<Section, [Route, typeof Tv, string][]> = {
     ['multiview', Grid2x2, 'Multiview'],
   ],
   sports: [
-    ['home', Home, 'Game Day'],
     ['sportswatch', MonitorPlay, 'Watch Sports'],
+    ['home', Home, 'Game Day'],
     ['sportsmulti', Grid2x2, 'Multiview'],
     ['sports', Trophy, 'Scores'],
     ['teams', Shield, 'My Teams'],
@@ -126,7 +126,7 @@ export default function App() {
         <div className="brand"><Radio />DIAL<span>TV</span>{section === 'sports' && <em className="brandSports">SPORTS</em>}</div>
         <div className="sectionSwitch" role="tablist" aria-label="Section">
           <button role="tab" aria-selected={section === 'tv'} className={section === 'tv' ? 'on' : ''} onClick={() => navigate('tv')}><Tv /> TV</button>
-          <button role="tab" aria-selected={section === 'sports'} className={section === 'sports' ? 'on' : ''} onClick={() => navigate('home')}><Trophy /> Sports</button>
+          <button role="tab" aria-selected={section === 'sports'} className={section === 'sports' ? 'on' : ''} onClick={() => navigate('sportswatch')}><Trophy /> Sports</button>
         </div>
         {[...NAV[section].filter(([id]) => id !== 'recordings' || dvrBridge()), ...SHARED_NAV].map(([id, Icon, label], i) => (
           <button key={id} className={`${route === id ? 'active' : ''} ${i === NAV[section].length ? 'navGap' : ''}`} onClick={() => navigate(id)}>
